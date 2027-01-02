@@ -26,7 +26,7 @@ from mesa.experimental.scenarios.exceptions import (
     TooManyFailuresException,
 )
 from mesa.experimental.scenarios.store import ID_COLUMNS, InMemoryStore, RunId
-from mesa.time.events import Schedule, convert_to_schedule
+from mesa.time.events import Schedule
 from mesa.utils import convert_numpy_scalar, normalize_count, resolve_at_most
 
 if TYPE_CHECKING:
@@ -63,28 +63,6 @@ def _describe_value(value: Any) -> Any:
     return {"object": getattr(value, "__qualname__", type(value).__qualname__)}
 
 
-def _check_record(record: Any) -> dict[str, Schedule | Literal["end", "all"]]:
-    """Return ``record`` with a Schedule for each interval, or raise a TypeError."""
-    if not isinstance(record, Mapping):
-        raise TypeError(
-            "record must be a dict that says when to record each state, such as "
-            f"{{'economy': 5}} or {{'economy': 'end'}}, got {record!r}"
-        )
-    checked = {}
-    for name, when in record.items():
-        if isinstance(when, str) and when in ("end", "all"):
-            checked[name] = when
-            continue
-        try:
-            checked[name] = convert_to_schedule(when)
-        except TypeError:
-            raise TypeError(
-                f"record[{name!r}] must be a number, a Schedule, 'end' or 'all', "
-                f"got {when!r}"
-            ) from None
-    return checked
-
-
 class RunConfiguration:
     """Defines how a single Scenario is executed and what is recorded of it.
 
@@ -115,9 +93,9 @@ class RunConfiguration:
                     self.states.track_model("economy", fields=["gini", "total_wealth"])
                     self.states.track_agents(self.agents, "agents", fields=["wealth"])
 
-            config = RunConfiguration(
-                WealthModel, until=100, record={"economy": 5, "agents": "end"}
-            )
+            config = RunConfiguration(WealthModel, until=100)
+            config.record("economy", schedule=5)
+            config.record("agents", schedule="end")
             store = run_scenarios(scenarios, config)
             store.to_pandas("economy")
 
@@ -128,7 +106,6 @@ class RunConfiguration:
         model_class: type[Model],
         *,
         until: float | int | np.integer | np.floating,
-        record: Mapping[str, Schedule | float | Literal["end", "all"]] | None = None,
         model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
     ):
@@ -140,18 +117,6 @@ class RunConfiguration:
                 number (Python or NumPy), later than the time at which the model
                 starts. For models with endogenous stopping conditions, use something like
                 sys.maxsize or a very large float.
-            record: when to record each state, by the name it has in
-                ``model.states``. Give an interval such as ``5``, a ``Schedule``, or
-                ``"end"`` for only the final state, whenever the run ends. Use
-                ``"all"`` for a table of events, such as trades: it is recorded each
-                time before it is cleared and at the end, so you get every row once.
-                States that you leave out aren't recorded. Without ``record``, you
-                get ``"all"`` for tables with a ``clear_schedule``, and ``"end"`` for
-                the other states that the model has after its ``__init__``. If the
-                model clears a table itself, use ``"all"`` to get every row.
-                Recording starts then. Rows that are still in a table are recorded as
-                well, so call ``clear()`` after a warm-up in ``__init__`` if you don't
-                want them.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
         """
@@ -168,7 +133,61 @@ class RunConfiguration:
         self.model_args = [] if model_args is None else model_args
         self.model_kwargs = {} if model_kwargs is None else model_kwargs
         self.until = until
-        self.record = None if record is None else _check_record(record)
+        self.recordings: dict[str, dict[str, Any]] = {}
+
+    def record(
+        self,
+        state: str,
+        *,
+        name: str | None = None,
+        schedule: Schedule | float | Literal["end"] = 1,
+        repeat_unchanged: bool = True,
+    ) -> None:
+        """Record a state of the model in every run.
+
+        This works like ``record`` of a recorder, but takes the name of the state,
+        because the model doesn't exist yet. Recording starts when the model has been
+        created.
+
+        Args:
+            state: the name that the state has in ``model.states``
+            name: the name of the output. Without one, it gets the name of the state.
+                If you record a state more than once, each needs its own name.
+            schedule: when to record the state: an interval such as ``5``, a
+                ``Schedule``, or ``"end"`` for only the final state, whenever the run
+                ends. The default is every time unit.
+            repeat_unchanged: whether to record a time if no event has run since the
+                previous one, see ``record`` of a recorder
+
+        Raises:
+            TypeError: if ``state`` or ``name`` is not a string, or ``schedule`` has a
+                wrong type
+            ValueError: if the name can't be used or is already used, or
+                ``repeat_unchanged`` is False with ``"end"``
+
+        Examples:
+            Record the economy every 10 time units, and its final state::
+
+                config.record("economy", schedule=10)
+                config.record("economy", name="final", schedule="end")
+        """
+        # Recorders import the model, and the model imports the scenarios
+        from mesa.experimental.data_collection.baserecorder import (  # noqa: PLC0415
+            check_dataset_name,
+            check_schedule,
+        )
+
+        if not isinstance(state, str):
+            raise TypeError(f"state must be the name of a state, got {state!r}")
+        if schedule is None:
+            raise TypeError("schedule must be a number, a Schedule or 'end', got None")
+        name = state if name is None else name
+        check_dataset_name(name, self.recordings)
+        self.recordings[name] = {
+            "state": state,
+            "schedule": check_schedule(schedule, repeat_unchanged),
+            "repeat_unchanged": repeat_unchanged,
+        }
 
     def describe(self) -> dict[str, Any]:
         """Describe this configuration with plain values that fit in a JSON file.
@@ -212,8 +231,9 @@ class RunConfiguration:
     def extract_output(self, model: Model) -> dict[str, pa.Table]:
         """Return the output of a run, as one Arrow table per outcome.
 
-        By default these are the states in ``record``, by name. The ``schema`` of a
-        state also gives the types here.
+        By default these are the states that you record with ``record``. Override this
+        to return something that you calculate from a run, such as a peak. The
+        ``schema`` of a state also gives the types here.
 
         If you override this, ``super().extract_output(model)`` gives the recorded
         tables. Return for example ``pa.table({"peak": [12.5]})``, or
@@ -224,34 +244,32 @@ class RunConfiguration:
         datasets = model._run_recorder.datasets
         return {name: dataset.to_arrow() for name, dataset in datasets.items()}
 
+    def _check_has_output(self) -> None:
+        """Raise if the runs would give no output."""
+        own_output = type(self).extract_output is not RunConfiguration.extract_output
+        if not self.recordings and not own_output:
+            raise ValueError(
+                "the configuration doesn't say what to record, so the runs would give "
+                "no output. Use record, for example "
+                "config.record('economy', schedule=10), or override extract_output"
+            )
+
     def _start_recording(self, model: Model) -> None:
         """Give the model a recorder for this run."""
         # Recorders import the model, and the model imports the scenarios
         from mesa.experimental.data_collection import Recorder  # noqa: PLC0415
 
-        own_output = type(self).extract_output is not RunConfiguration.extract_output
         states = {state.name: state for state in model.states}
-        if self.record is None and not states and not own_output:
-            raise ValueError(
-                f"{type(model).__name__} has no states to record, so its runs would "
-                "give no output. Add a state in its __init__, for example with "
-                "self.states.track_model, or override extract_output"
-            )
-
         model._run_recorder = recorder = Recorder(model)
-        record = self.record
-        if record is None:
-            record = {
-                name: "all" if getattr(state, "clear_schedule", None) else "end"
-                for name, state in states.items()
-            }
-        for name, when in record.items():
-            if name not in states:
+        for name, recording in self.recordings.items():
+            options = dict(recording)
+            state = options.pop("state")
+            if state not in states:
                 raise ValueError(
-                    f"{type(model).__name__} has no state {name!r} to record. "
+                    f"{type(model).__name__} has no state {state!r} to record. "
                     f"Its states are: {', '.join(map(repr, states)) or 'none'}"
                 )
-            recorder.record(states[name], schedule=when)
+            recorder.record(states[state], name=name, **options)
 
     def __call__(self, scenario: Scenario) -> dict[str, pa.Table]:
         """Run the scenario and extract output."""
@@ -462,7 +480,8 @@ def run_scenarios(
             Pass your own store to keep what was recorded until then.
         TypeError: if max_failures is not an integer or float, or is a boolean.
         ValueError: if max_failures is a negative integer, or a float not in the
-            range (0.0, 1.0].
+            range (0.0, 1.0], or if config doesn't record anything and doesn't
+            override ``extract_output``.
 
     Warns:
         UserWarning: if any run failed or was aborted. The other runs are kept.
@@ -482,6 +501,7 @@ def run_scenarios(
         store = InMemoryStore()
     _warn_if_mpi_without_disk(executor, store)
 
+    config._check_has_output()
     scenarios = list(scenarios)
     allowed = _resolve_max_failures(max_failures, scenarios)
     store.write_scenarios(scenarios, config)

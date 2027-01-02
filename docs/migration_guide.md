@@ -995,11 +995,12 @@ from mesa.scenarios import Scenario
 
 param_df = pd.DataFrame({"n_agents": [10, 20, 30]})
 scenarios = Scenario.from_dataframe(param_df, replications=5)
-config = RunConfiguration(MyModel, until=100, record={"model_data": 10})
+config = RunConfiguration(MyModel, until=100)
+config.record("model_data", schedule=10)
 store = run_scenarios(scenarios, config)
 ```
 
-The model doesn't need a `DataCollector` for this. It defines what can be recorded, and `record` says when:
+The model doesn't need a `DataCollector` for this. It defines what can be recorded, and `config.record` says when:
 
 ```python
 class MyModel(Model):
@@ -1010,11 +1011,11 @@ class MyModel(Model):
         self.states.track_agents(self.agents, "agent_data", fields=["wealth"])
 ```
 
-| `data_collection_period` | `record` |
+| `data_collection_period` | `RunConfiguration` |
 |---|---|
-| `-1` (the default), only the end | `{"model_data": "end"}`, or leave out `record` to get the end of all states |
-| `1`, every step | `{"model_data": 1}` |
-| `10`, every 10 steps | `{"model_data": 10}` |
+| `-1` (the default), only the end | `config.record("model_data", schedule="end")` |
+| `1`, every step | `config.record("model_data")` |
+| `10`, every 10 steps | `config.record("model_data", schedule=10)` |
 
 Use `to_pandas` to get an output of all runs in one DataFrame, with the ids and parameters of each run as extra columns. `to_arrow` gives the same as an Arrow table, and `retrieve_output` gives the output of one run.
 

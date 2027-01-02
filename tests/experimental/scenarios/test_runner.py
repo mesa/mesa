@@ -22,6 +22,7 @@ from conftest import (
     _ExtractionFailConfig,
     _FailingWriter,
     _InstantiationFailModel,
+    _make_config,
     _RunFailModel,
     _WorkerKillModel,
 )
@@ -38,7 +39,6 @@ from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
 from mesa.experimental.scenarios.store import InMemoryWriter, RunId
 from mesa.scenarios import Scenario
-from mesa.time import Schedule
 
 # Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
 # passes that warning on
@@ -212,7 +212,7 @@ def test_run_scenarios_all_succeed(maybe_executor):
     scenarios = [Scenario(x=i) for i in range(4)]
     store = run_scenarios(
         scenarios,
-        RunConfiguration(_DummyModel, until=3),
+        _make_config(_DummyModel, until=3),
         progress=False,
         executor=maybe_executor,
     )
@@ -241,7 +241,7 @@ def test_run_scenarios_partial_failure(maybe_executor):
     ):
         store = run_scenarios(
             scenarios,
-            _ConditionalConfig(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _ConditionalConfig),
             progress=False,
             executor=maybe_executor,
         )
@@ -256,7 +256,7 @@ def test_run_scenarios_partial_failure(maybe_executor):
 
 def test_run_scenarios_empty_input():
     """Test run_scenarios for empty input."""
-    store = run_scenarios([], RunConfiguration(_DummyModel, until=1), progress=False)
+    store = run_scenarios([], _make_config(_DummyModel, until=1), progress=False)
     assert len(store.pending()) == 0
     assert len(store.succeeded()) == 0
     assert len(store.failed()) == 0
@@ -273,7 +273,7 @@ def test_max_failures_stops_the_sweep(max_failures, n_failed):
     with pytest.raises(TooManyFailuresException, match=f"{n_failed} of 8 runs") as e:
         run_scenarios(
             scenarios,
-            _ConditionalConfig(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _ConditionalConfig),
             store=store,
             progress=False,
             max_failures=max_failures,
@@ -290,7 +290,7 @@ def test_max_failures_stops_the_sweep(max_failures, n_failed):
 def test_pending_runs_of_an_earlier_sweep_are_left_alone(breaks):
     """A second sweep in the same store only counts and records its own runs."""
     store = InMemoryStore()
-    config = _ConditionalConfig(_DummyModel, until=3)
+    config = _make_config(_DummyModel, 3, _ConditionalConfig)
     for start in (0, 10):
         scenarios = [
             Scenario(x=i, should_fail=i == start, scenario_id=i)
@@ -328,7 +328,7 @@ def test_max_failures_says_how_to_keep_the_results(store):
     with pytest.raises(TooManyFailuresException) as e:
         run_scenarios(
             [Scenario(x=0, should_fail=True)],
-            _ConditionalConfig(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _ConditionalConfig),
             store=store,
             progress=False,
             max_failures=0,
@@ -344,7 +344,7 @@ def test_max_failures_that_is_not_exceeded_only_warns(maybe_executor, max_failur
     with pytest.warns(UserWarning, match="2 of 4 runs did not succeed"):
         store = run_scenarios(
             scenarios,
-            _ConditionalConfig(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _ConditionalConfig),
             progress=False,
             executor=maybe_executor,
             max_failures=max_failures,
@@ -383,7 +383,7 @@ def test_max_failures_finishes_started_runs_and_cancels_the_others():
     ):
         run_scenarios(
             [Scenario(x=i) for i in range(20)],
-            _Config(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _Config),
             executor=ex,
             store=store,
             progress=False,
@@ -406,7 +406,7 @@ def test_max_failures_in_a_process_pool():
     ):
         run_scenarios(
             [Scenario(x=i, should_fail=True) for i in range(200)],
-            _ConditionalConfig(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _ConditionalConfig),
             executor=ex,
             store=store,
             progress=False,
@@ -441,7 +441,7 @@ def test_sweep_that_is_interrupted_cancels_the_waiting_runs(error):
     with ThreadPoolExecutor(max_workers=1) as ex, pytest.raises(error):
         run_scenarios(
             [Scenario(x=i) for i in range(20)],
-            _Config(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _Config),
             executor=ex,
             store=store,
             progress=False,
@@ -489,7 +489,7 @@ def test_interrupt_while_submitting_cancels_the_waiting_runs():
     with _FailingSubmit(KeyboardInterrupt()) as ex, pytest.raises(KeyboardInterrupt):
         run_scenarios(
             scenarios,
-            _Config(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _Config),
             executor=ex,
             store=store,
             progress=False,
@@ -508,7 +508,7 @@ def test_pool_that_breaks_while_submitting_aborts_the_runs():
     ):
         run_scenarios(
             [Scenario(x=i) for i in range(6)],
-            RunConfiguration(_DummyModel, until=3),
+            _make_config(_DummyModel, until=3),
             executor=ex,
             store=store,
             progress=False,
@@ -547,7 +547,7 @@ def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
     with pytest.raises(TooManyFailuresException, match="4 runs were not started") as e:
         run_scenarios(
             [Scenario(x=i, should_fail=True) for i in range(6)],
-            _ConditionalConfig(_DummyModel, until=3),
+            _make_config(_DummyModel, 3, _ConditionalConfig),
             executor=_Executor(),
             store=store,
             progress=False,
@@ -568,7 +568,7 @@ def test_max_failures_does_not_count_aborted_runs():
     ):
         store = run_scenarios(
             [Scenario(x=i) for i in range(4)],
-            RunConfiguration(_WorkerKillModel, until=3),
+            _make_config(_WorkerKillModel, until=3),
             executor=ex,
             progress=False,
             max_failures=0,
@@ -586,7 +586,7 @@ def test_invalid_max_failures_raises_before_anything_runs(max_failures, error):
     with pytest.raises(error, match="max_failures"):
         run_scenarios(
             [Scenario()],
-            RunConfiguration(_DummyModel, until=3),
+            _make_config(_DummyModel, until=3),
             store=store,
             max_failures=max_failures,
         )
@@ -612,7 +612,7 @@ def test_run_scenarios_aborts_on_broken_pool():
     ):
         store = run_scenarios(
             scenarios,
-            RunConfiguration(_WorkerKillModel, until=3),
+            _make_config(_WorkerKillModel, until=3),
             executor=ex,
             progress=False,
         )
@@ -649,7 +649,7 @@ def test_run_scenarios_partial_abort():
     ):
         store = run_scenarios(
             scenarios,
-            RunConfiguration(_ConditionalKillModel, until=3),
+            _make_config(_ConditionalKillModel, until=3),
             executor=ex,
             progress=False,
         )
@@ -684,7 +684,7 @@ def test_run_scenarios_handles_result_transport_error():
     with pytest.warns(UserWarning, match="2 of 2 runs"):
         store = run_scenarios(
             scenarios,
-            RunConfiguration(_DummyModel, until=3),
+            _make_config(_DummyModel, until=3),
             executor=_TransportErrorExecutor(),
             progress=False,
         )
@@ -711,14 +711,13 @@ def test_run_scenarios_handles_result_transport_error():
 
 def test_run_configuration_is_picklable():
     """RunConfiguration round-trips through pickle (sent to workers)."""
-    config = RunConfiguration(
-        _DummyModel, until=5, record={"results": 5}, model_kwargs={"w": 3}
-    )
+    config = RunConfiguration(_DummyModel, until=5, model_kwargs={"w": 3})
+    config.record("results", schedule=5)
     restored = pickle.loads(pickle.dumps(config))  # noqa: S301
     assert restored.model_class is _DummyModel
     assert restored.until == 5
     assert restored.model_kwargs == {"w": 3}
-    assert restored.record == {"results": Schedule(interval=5)}
+    assert restored.recordings == config.recordings
 
 
 def test_failure_info_is_picklable():
@@ -870,11 +869,15 @@ def test_run_scenarios_disk_store_accepts_dataset_names(tmp_path):
             for name in names:
                 self.states.track_model(name, fields="wealth")
 
+    config = RunConfiguration(WealthModel, until=2)
+    for name in names:
+        config.record(name)
+
     store_dir = tmp_path / "store"
     with DiskStore(store_dir) as store:
         run_scenarios(
             [Scenario(rng=1, scenario_id=0)],
-            RunConfiguration(WealthModel, until=2, record=dict.fromkeys(names, 1)),
+            config,
             store=store,
             progress=False,
         )

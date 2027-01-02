@@ -118,10 +118,17 @@ class _VariableRowsModel(Model):
             results.add_row({"value": i})
 
 
+def _make_config(model_class, until, config_class=RunConfiguration):
+    """Return a configuration that records the end of the state "results"."""
+    config = config_class(model_class, until=until)
+    config.record("results", schedule="end")
+    return config
+
+
 @pytest.fixture
 def basic_config():
     """Basic scenario configuration."""
-    return RunConfiguration(_DummyModel, until=5)
+    return _make_config(_DummyModel, until=5)
 
 
 @pytest.fixture

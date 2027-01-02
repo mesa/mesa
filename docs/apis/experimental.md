@@ -132,41 +132,78 @@ recorder.record(wealth_state, schedule=Schedule(interval=find_interval))
 A `TableState` is for data that the model collects itself, such as trades or deaths. The model can add and remove rows, and a snapshot copies the rows that are in the table at that moment. You always have to say when a table is cleared:
 
 ```python
-# Every death is recorded once
+# Every death is recorded once, because the table is cleared after each recording
 deaths = model.states.track_table(
     "deaths", fields=["agent_id", "cause"], clear_schedule=1
 )
 deaths.add_row({"agent_id": agent.unique_id, "cause": "hunger"})
-recorder.record(deaths, schedule="all")
+recorder.record(deaths)
 
 # The model decides which rows are in the table, and every recording holds all of them
 regions = model.states.track_table("regions", fields=["region", "sales"], clear_schedule=None)
-recorder.record(regions, schedule=5)
 regions.remove_rows(lambda row: row["sales"] == 0)
 regions.clear()
 ```
 
-How to record a table depends on what it holds:
+A table with a schedule is cleared just before time moves past a time of the schedule. Recorders have copied the table by then, and nothing has happened yet at the new time.
 
-- **Events**, such as trades or deaths: use `"all"`. The table is recorded each time before it is cleared, and once more when the run is stopped with `model.stop()`, so you get every row once. It doesn't matter whether the table has a `clear_schedule` or the model calls `clear()` itself. Rows that the model removes with `remove_rows` aren't recorded.
-- **A current situation**, such as the open orders: use an interval, a `Schedule` or `"end"`. You get the rows that are in the table at those times. Rows that were cleared before are missing, so don't use this for events. An interval or a `Schedule` gives an error for a table with a `clear_schedule`, because rows could then be lost or repeated.
+**To record every row once, the simplest way is to never clear the table, and record it at the end.** Give the table a field for the time of each event, because the `time` column is then the end of the run:
 
-A table with a `clear_schedule` is cleared just before time moves past a time of the schedule. If you don't want the rows of a warm-up, call `clear()` before you start recording.
+```python
+trades = model.states.track_table("trades", fields=["event_time", "price"], clear_schedule=None)
+recorder.record(trades, schedule="end")
+```
+
+**If the table gets too large for that, use the same schedule for clearing and recording it.** If the run stops between two times of the schedule, the rows since the last one aren't recorded. Without a `start`, both begin at the moment that you use the schedule. That is fine if you make the table and start recording it at the same time, for example in `__init__`. If you only start recording later, for example after a warm-up, give the schedule a `start`:
+
+```python
+weekly = Schedule(interval=7, start=30)
+arrivals = model.states.track_table("arrivals", fields="nr", clear_schedule=weekly)
+recorder.record(arrivals, schedule=weekly)
+```
+
+This table is recorded and cleared at 30, 37, 44, and so on. The first recording, at 30, has all rows since the beginning of the run. If you don't want the rows of the warm-up, remove them by hand before you continue:
+
+```python
+model.run_until(30)
+arrivals.clear()
+model.run_until(365)
+```
+
+Mesa can't check that the schedules are the same, because other combinations can be intended:
+
+- If a table is recorded more often than it is cleared, the same rows are recorded again.
+- If it is recorded less often, rows are cleared before they are recorded, so they are lost.
+- If the interval is the same but the start is different, rows are lost as well. If the table above is made at time 0 with `clear_schedule=7`, it is cleared at 28, 35, and 42. The rows from 31 to 35 are then gone before the recording at 37.
+- If the interval is a function, it has to give the same answer for the same time. The table and the recorder each call it, so with random intervals they get different times.
+
+You can also clear a table by hand each time you have recorded it, for example in `step`. Then record it by hand as well, with `schedule=None`. With a schedule, the recorder would record the same time again once time moves on, and replace the rows by an empty table:
+
+```python
+trades = model.states.track_table("trades", fields=["buyer", "price"], clear_schedule=None)
+recorder.record(trades, schedule=None)
+
+# in the step method of the model
+recorder.record_now("trades")
+trades.clear()
+```
 
 The `time` column holds the time of the recording. If you need the time at which a row was added, give the table a field for it, such as `event_time`.
 
 A `Recorder` can keep only the last snapshots of each dataset with `window_size`, to save memory. The other recorders always store the whole run, so they don't have this argument. The number applies to every dataset of the recorder, so datasets that should keep different numbers of snapshots need a recorder each.
 
-With an interval or a `Schedule`, the final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. To always get the final state, use `"end"`. This needs its own name if you also record the state at other times:
+The final state is recorded when the run is stopped with `model.stop()`, if that time is a recording time. This is the same for every kind of state. To always get the final state, use `"end"`. This needs its own name if you also record the state at other times:
 
 ```python
 recorder.record(wealth_state, schedule=7)
 recorder.record(wealth_state, name="final", schedule="end")
 ```
 
+With `"end"`, the state is only recorded after `model.stop()`, and not when `run_until` or `run_for` returns, because the run can then still continue.
+
 The first row, at time 0, is written when time first advances, not when the recorder is created.
 
-To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them, except those with `"all"`, which already have every row. Use `schedule=None` for a dataset that should only be recorded in this way:
+To record at another moment, call `record_now` with the name of a dataset, a list of names, or nothing to record all of them. Use `schedule=None` for a dataset that should only be recorded in this way:
 
 ```python
 recorder.record(wealth_state, schedule=7)
@@ -222,7 +259,7 @@ class WealthModel(Model):
         # What can be recorded
         self.states.track_model("economy", fields="richest")
         self.states.track_agents(self.agents, "people", fields="wealth")
-        self.gifts = self.states.track_table("gifts", fields="giver", clear_schedule=1)
+        self.gifts = self.states.track_table("gifts", fields="giver", clear_schedule=None)
 
     @property
     def richest(self):
@@ -236,32 +273,33 @@ parameters = pd.DataFrame({"n": [50, 100]})
 scenarios = WealthScenario.from_dataframe(parameters, replications=5, rng=42)
 
 # What to record, and when
-config = RunConfiguration(
-    WealthModel, until=100, record={"economy": 10, "people": "end"}
-)
+config = RunConfiguration(WealthModel, until=100)
+config.record("economy", schedule=10)
+config.record("people", schedule="end")
 store = run_scenarios(scenarios, config)
 
 # All runs in one DataFrame, with the parameters of each run
 store.to_pandas("economy").groupby(["n", "time"])["richest"].mean()
 ```
 
-The model doesn't need a recorder. You can record something else, or less often, without changing the model. For each state in `record`, you choose when:
+The model doesn't need a recorder. You can record something else, or less often, without changing the model. `config.record` works like `record` of a recorder, but takes the name of the state:
 
-| `record` | What you get |
+| `schedule` | What you get |
 |---|---|
-| `{"economy": 10}` | The state every 10 time units, from the start of the run |
-| `{"economy": Schedule(interval=10, start=50)}` | The state at the times of a `Schedule`, here from time 50 on |
-| `{"economy": "end"}` | The final state, also if the model stops itself |
-| `{"gifts": "all"}` | Every row of a table once, also if the table is cleared during the run |
-| No `record` | `"all"` for tables with a `clear_schedule`, and `"end"` for the other states |
+| `10` | The state every 10 time units, from the start of the run |
+| `Schedule(interval=10, start=50)` | The state at the times of a `Schedule`, here from time 50 on |
+| `"end"` | The final state, also if the model stops itself |
+| No `schedule` | The state every time unit |
 
-If the model clears a table itself, instead of with a `clear_schedule`, Mesa can't know whether you need the rows that are gone. Without `record` you only get the rows at the end, so use `"all"` to get every row.
+To record a state in more than one way, give each its own name:
 
-With an interval, the end of the run is only recorded if it is one of the recording times. Recording starts when the model has been created. Rows that are still in a table then are recorded as well, so call `clear()` after a warm-up in `__init__` if you don't want them. A name that the model doesn't have gives an error before the first step.
+```python
+config.record("economy", name="final", schedule="end")
+```
 
-Use `"all"` for tables with events, and an interval, a `Schedule` or `"end"` for tables with a current situation, see [Data collection](#data-collection).
+States that you don't record aren't in the output. If you record nothing, `run_scenarios` raises an error before the first run. With an interval, the end of the run is only recorded if it is one of the recording times. Recording starts when the model has been created, so after a warm-up in `__init__`. For tables, see [Data collection](#data-collection).
 
-**Other output.** To calculate something from a run, override `extract_output`. It returns a dict of Arrow tables, and `super().extract_output(model)` gives the recorded ones:
+**Calculated output.** Use `record` for everything that is in a state, including its final value. To calculate something from a run, such as a peak, override `extract_output`. It returns a dict of Arrow tables, and `super().extract_output(model)` gives the recorded ones:
 
 ```python
 import pyarrow as pa
@@ -272,6 +310,10 @@ class PeakConfiguration(RunConfiguration):
     def extract_output(self, model):
         economy = super().extract_output(model)["economy"]
         return {"peak": pa.table({"richest": [pc.max(economy["richest"])]})}
+
+
+config = PeakConfiguration(WealthModel, until=100)
+config.record("economy")
 ```
 
 A model can still have a recorder of its own, for example to write files during the run. Its data is not in the output, unless you add it in `extract_output`. Give every run its own files:

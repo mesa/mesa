@@ -139,7 +139,8 @@ def test_boltzmann_model_init_variants():  # noqa: D103
 
 def test_boltzmann_runs_in_an_experiment():
     """The states of the model are the output, without a name to agree on."""
-    config = RunConfiguration(BoltzmannWealth, until=4, record={"model_data": 2})
+    config = RunConfiguration(BoltzmannWealth, until=4)
+    config.record("model_data", schedule=2)
     output = config(BoltzmannScenario(rng=42))
     assert output["model_data"].column_names == ["time", "gini"]
     assert output["model_data"]["time"].to_pylist() == [0, 2, 4]

@@ -164,6 +164,8 @@ def test_types_of_the_states_are_kept(tmp_path, kind):
     """The schema of a state gives the type in the store, also without any value."""
     store = InMemoryStore() if kind == "memory" else DiskStore(tmp_path)
     config = RunConfiguration(_Epidemic, until=1)
+    config.record("typed")
+    config.record("untyped")
     run_scenarios([Scenario(end=None, rng=1)], config, store=store)
 
     types = {n: store.to_arrow(n)["end_time"].type for n in ("typed", "untyped")}

@@ -238,11 +238,21 @@ def test_a_run_interrupted_by_an_error_takes_the_snapshots_again():
     ]
 
 
-def test_table_over_several_recording_times():
-    """Without events in between, the rows are in the snapshot of each time."""
+@pytest.mark.parametrize(
+    ("clear_schedule", "expected"),
+    [(Schedule(interval=1), [1]), (Schedule(interval=2), [1, 2]), (None, [1, 2, 3, 4])],
+)
+def test_table_over_several_recording_times(clear_schedule, expected):
+    """Without events in between, each snapshot has the rows of its own time.
+
+    All snapshots are taken when time moves from 1 to 5. The rows are only in those
+    for the times before the table is cleared.
+    """
     model = Model(rng=1)
     model._default_schedule.pause()
-    table = model.states.track_table("events", fields="what", clear_schedule=None)
+    table = model.states.track_table(
+        "events", fields="what", clear_schedule=clear_schedule
+    )
 
     def add():
         table.add_row({"what": 1})
@@ -252,7 +262,7 @@ def test_table_over_several_recording_times():
 
     model.run_until(5)
 
-    assert dataset.to_pandas()["time"].tolist() == [1, 2, 3, 4]
+    assert dataset.to_pandas()["time"].tolist() == expected
 
 
 class Drifter(Model):
@@ -366,12 +376,12 @@ def test_monthly_recording_does_not_depend_on_the_events(event_times, pauses):
 
 
 def test_table_with_an_interval_function_is_recorded_once():
-    """Every row is recorded once if the interval for clearing is a function."""
+    """The same function for clearing and recording gives every row once."""
     model = Model(rng=1)
     model._default_schedule.pause()
     schedule = Schedule(interval=find_interval)
     table = model.states.track_table("events", fields="at", clear_schedule=schedule)
-    dataset = Recorder(model).record(table, schedule="all")
+    dataset = Recorder(model).record(table, schedule=schedule)
 
     def add():
         table.add_row({"at": model.time})
