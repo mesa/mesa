@@ -104,6 +104,8 @@ data[data["state"] == State.INFECTED]
 
 Use `==` and not `is`, because the data has the value and not the member. With a plain `Enum`, a value from a snapshot is never equal to `State.INFECTED`, and you get no error when you compare the two in Python. In a pandas column, the same comparison can raise an error.
 
+A single value that you take from a snapshot itself, such as `snapshot["state"][0]`, is an Arrow value. It is never equal to `State.INFECTED` or to text, so call `as_py()` on it first. Values from `to_pandas()` and `to_pylist()` don't need this.
+
 Every column of a snapshot has one type, given by the schema of its state. A field that the schema leaves out gets its type from the first snapshot in which it has a value, and from then on a value that doesn't fit that type raises a `TypeError`. This also holds for a snapshot taken only to look at the data, for example by the user interface, before any recorder has started. An int fits a float column but not the other way around, so a field that starts at `0` and later holds `0.5` fails:
 
 ```python

@@ -12,12 +12,8 @@ column, where it is stored as a missing value, so a snapshot never contains NaN.
 a column of strings or other non-float values, NaN raises a ``TypeError``, so use
 ``None`` there for a missing value.
 
-A snapshot never holds the members of an Enum themselves. Members of an IntEnum or
-StrEnum (or any Enum that is also an int or a str) are stored as their values. These
-are equal to the members, so ``value == State.INFECTED`` works on a snapshot and on
-recorded data. Use ``==`` and not ``is``. Members of a plain Enum are stored by their
-name, so compare those with text, such as ``"INFECTED"``. Comparing the name with
-``State.INFECTED`` is always False.
+A member of an IntEnum or a StrEnum (or of any Enum that is also an int or a str) is
+stored as its value. A member of a plain Enum is stored by its name.
 
 The type of each column is fixed by the state's schema. A schema is either
 passed when the state is created or derived from the data. A column whose
