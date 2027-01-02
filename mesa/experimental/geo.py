@@ -339,7 +339,7 @@ class Raster:
                 if fill is None and not np.issubdtype(values.dtype, np.floating):
                     raise ValueError(
                         f"Band {name!r} has missing values, and integers have no NaN. "
-                        "Choose a value for them with fill, such as fill=0."
+                        "Choose a value for them with fill, one that no band uses."
                     )
                 values = values.filled(np.nan if fill is None else fill)
             # From rows, top to bottom, to [x, y] from the lower left
@@ -367,11 +367,13 @@ class Raster:
         Raises:
             ValueError: if a point is outside the raster
         """
-        index = (np.asarray(points, dtype=float) - self.origin) / self.cell_size
-        # The upper edge belongs to the last cell, as in a grid
-        inside = (index >= 0) & (index <= np.add(self.shape, 1e-9))
-        if not inside.all():
+        points = np.asarray(points, dtype=float)
+        # The same tolerance as Grid.find_nearest_cell, so both give the same cell
+        index = (points - self.origin) / self.cell_size + 1e-9
+        upper = self.bounds[:, 1] + 1e-9 * self.cell_size
+        if not ((index >= 0) & (points <= upper)).all():
             raise ValueError("A point is outside the raster.")
+        # The upper edge belongs to the last cell, as in a grid
         index = np.minimum(index.astype(np.intp), np.subtract(self.shape, 1))
         return self.layers[name][index[..., 0], index[..., 1]]
 

@@ -278,6 +278,17 @@ def test_raster_edges(dataset):
             raster.sample("elevation", point)
 
 
+def test_raster_borders_match_grid():
+    """Points on a border, or a rounding error past an edge, get the grid's cell."""
+    values = np.arange(400).reshape(20, 20)
+    raster = Raster({"v": values}, origin=(77.1, 28.4), cell_size=(1 / 3600, 0.2))
+    grid = raster.to_grid(random=random.Random(1))
+    points = raster.origin + np.arange(21)[:, None] * raster.cell_size
+    points = np.vstack([points, points[0] - 1e-14, points[-1] + 1e-14])
+    expected = [grid.find_nearest_cell(point).v for point in points]
+    np.testing.assert_array_equal(raster.sample("v", points), expected)
+
+
 def test_raster_arguments(dataset):
     """Wrong names, a contradicting CRS, a flipped file and wrong arrays raise."""
     with pytest.raises(ValueError, match="2 names for 1 bands"):
