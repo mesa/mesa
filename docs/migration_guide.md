@@ -1238,6 +1238,8 @@ grid.add_property_layer("sugar", sugar_map)
 
 To give the cells new values, use `grid.sugar[:] = new_array`. `grid.sugar = new_array` now raises an `AttributeError`, because the cells would keep using the old array.
 
+A layer now only holds numbers or booleans, and any other type raises a `TypeError`. For categories, use an `IntEnum` with `dtype=int`. To keep text or an object for each cell, use a cell class with an attribute of its own.
+
 - Ref: [PR #3340](https://github.com/mesa/mesa/pull/3340), [PR #3432](https://github.com/mesa/mesa/pull/3432)
 
 ### `NetworkSpaceDrawer` no longer takes `layout_alg` and `layout_kwargs`
