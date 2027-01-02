@@ -45,7 +45,7 @@ model_params = {
 
 
 # Create plot for tracking cooperating agents over time
-plot_component = make_plot_component("Cooperating_Agents", backend="altair", grid=True)
+plot_component = make_plot_component("cooperation", backend="altair", grid=True)
 
 
 def create_model(**params):
@@ -55,7 +55,9 @@ def create_model(**params):
 # Create grid and agent visualization component using Altair
 def create_renderer(model):
     return (
-        SpaceRenderer(model, backend="altair").setup_agents(pd_agent_portrayal).render()
+        SpaceRenderer(model, backend="altair")
+        .setup_agents(pd_agent_portrayal, "move")
+        .render()
     )
 
 

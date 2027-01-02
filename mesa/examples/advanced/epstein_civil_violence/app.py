@@ -1,8 +1,4 @@
-from mesa.examples.advanced.epstein_civil_violence.agents import (
-    Citizen,
-    CitizenState,
-    Cop,
-)
+from mesa.examples.advanced.epstein_civil_violence.agents import CitizenState
 from mesa.examples.advanced.epstein_civil_violence.model import (
     EpsteinCivilViolence,
     EpsteinScenario,
@@ -25,14 +21,11 @@ agent_colors = {
 
 
 def citizen_cop_portrayal(agent):
-    if agent is None:
-        return
-
     portrayal = AgentPortrayalStyle(size=200)
 
-    if isinstance(agent, Citizen):
-        portrayal.update(("color", agent_colors[agent.state]))
-    elif isinstance(agent, Cop):
+    if agent.agent_type == "Citizen":
+        portrayal.update(("color", agent_colors[CitizenState[agent.state]]))
+    elif agent.agent_type == "Cop":
         portrayal.update(("color", COP_COLOR))
 
     return portrayal
@@ -75,7 +68,7 @@ model_params = {
 
 
 chart_component = make_plot_component(
-    {state.name.lower(): agent_colors[state] for state in CitizenState}
+    "citizens", {state.name: agent_colors[state] for state in CitizenState}
 )
 
 
@@ -87,7 +80,7 @@ def create_model(width, height, **params):
 
 def create_renderer(model):
     renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
-        citizen_cop_portrayal
+        citizen_cop_portrayal, "state"
     )
     renderer.render()
     renderer.post_process = post_process

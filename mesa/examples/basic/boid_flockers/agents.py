@@ -59,6 +59,11 @@ class Boid(ContinuousSpaceAgent):
         self.neighbors = []
         self.angle = 0.0  # represents the angle at which the boid is moving
 
+    @property
+    def n_neighbors(self):
+        """The number of boids that this boid saw in its last step."""
+        return len(self.neighbors)
+
     def step(self):
         """Get the Boid's neighbors, compute the new vector, and move accordingly."""
         neighbors, distances = self.get_neighbors_in_radius(radius=self.vision)

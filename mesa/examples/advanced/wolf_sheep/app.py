@@ -1,6 +1,5 @@
 import solara
 
-from mesa.examples.advanced.wolf_sheep.agents import Animal, GrassPatch, Sheep, Wolf
 from mesa.examples.advanced.wolf_sheep.model import WolfSheep, WolfSheepScenario
 from mesa.visualization import (
     CommandConsole,
@@ -13,32 +12,27 @@ from mesa.visualization.components import AgentPortrayalStyle
 
 
 def wolf_sheep_portrayal(agent):
-    if agent is None:
-        return
-
     portrayal = AgentPortrayalStyle(
         size=50,
         marker="o",
         zorder=2,
     )
 
-    if isinstance(agent, Wolf):
+    if agent.agent_type == "Wolf":
         portrayal.update(("color", "red"))
-    elif isinstance(agent, Sheep):
+    elif agent.agent_type == "Sheep":
         portrayal.update(("color", "cyan"))
-    elif isinstance(agent, GrassPatch):
+    elif agent.agent_type == "GrassPatch":
         if agent.fully_grown:
             portrayal.update(("color", "tab:green"))
         else:
             portrayal.update(("color", "tab:brown"))
         portrayal.update(("marker", "s"), ("size", 125), ("zorder", 1))
 
-    if isinstance(agent, Animal):
+    if agent.agent_type != "GrassPatch":
         # Draw animals at their exact position in the meadow, not in the middle of
-        # their grid cell. On the plot, cell (0, 0) goes from -0.5 to 0.5.
-        grid = agent.model.grid
-        x, y = (agent.position - grid.origin) / grid.cell_size - 0.5
-        portrayal.update(("x", x), ("y", y))
+        # their grid cell
+        portrayal.update(("x", agent.map_x), ("y", agent.map_y))
 
     return portrayal
 
@@ -82,22 +76,20 @@ def post_process_lines(ax):
 
 
 lineplot_with_grass, _ = make_plot_component(
-    {"Wolves": "tab:orange", "Sheep": "tab:cyan", "Grass": "tab:green"},
-    secondary_y="Grass",
+    "population",
+    {"n_wolves": "tab:orange", "n_sheep": "tab:cyan", "n_grass": "tab:green"},
+    secondary_y="n_grass",
 )
 lineplot_without_grass, _ = make_plot_component(
-    {"Wolves": "tab:orange", "Sheep": "tab:cyan"},
+    "population",
+    {"n_wolves": "tab:orange", "n_sheep": "tab:cyan"},
     post_process=post_process_lines,
 )
 
 
 @solara.component
 def lineplot_component(model):
-    """Plot the measures this model collects.
-
-    The collector only has a Grass column when grass is enabled, so asking the
-    plot for it with grass off would fail.
-    """
+    """Plot the animals, and the grass if it is enabled."""
     plot = lineplot_with_grass if model.grass else lineplot_without_grass
     return plot(model)
 
@@ -108,7 +100,7 @@ def create_model(**params):
 
 def create_renderer(model):
     renderer = SpaceRenderer(model, backend="matplotlib").setup_agents(
-        wolf_sheep_portrayal
+        wolf_sheep_portrayal, ["fully_grown", "map_x", "map_y"]
     )
     renderer.render()
     renderer.post_process = post_process_space

@@ -55,6 +55,7 @@ def create_renderer(model):
         )
         .setup_agents(  # Color by wealth, with a colorbar to read it from.
             agent_portrayal,
+            ["unique_id", "wealth"],
             cmap="viridis",
             vmin=0,
             vmax=10,
@@ -65,8 +66,8 @@ def create_renderer(model):
     )
 
 
-# Creates a line plot component from the model's "Gini" datacollector.
-GiniPlot = make_plot_component("Gini")
+# Creates a line plot of the model's gini attribute.
+GiniPlot = make_plot_component("inequality")
 
 # The SolaraViz page combines the model, renderer, and components into a web interface.
 # To run the visualization, save this code as app.py and run `solara run app.py`

@@ -30,6 +30,21 @@ class Animal(Agent):
         self.heading = self.random.uniform(0, 2 * math.pi)
         self.position = position
 
+    @property
+    def map_x(self):
+        """The x-coordinate on the map, where cell (0, 0) goes from -0.5 to 0.5."""
+        return self._map_position[0]
+
+    @property
+    def map_y(self):
+        """The y-coordinate on the map."""
+        return self._map_position[1]
+
+    @property
+    def _map_position(self):
+        grid = self.model.grid
+        return (self.position - grid.origin) / grid.cell_size - 0.5
+
     def spawn_offspring(self):
         """Create offspring by splitting energy and creating new instance."""
         self.energy /= 2

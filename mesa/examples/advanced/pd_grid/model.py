@@ -68,12 +68,9 @@ class PdGrid(mesa.Model):
         for agent in self.agents:
             agent.score = agent.increment_score()
 
+        self.states.track_model("cooperation", fields="cooperating_agents")
         self.datacollector = mesa.DataCollector(
-            {
-                "Cooperating_Agents": lambda m: len(
-                    [a for a in m.agents if a.move == "C"]
-                )
-            }
+            {"Cooperating_Agents": "cooperating_agents"}
         )
 
         self.datacollector.collect(self)
@@ -92,3 +89,8 @@ class PdGrid(mesa.Model):
 
         # Collect data
         self.datacollector.collect(self)
+
+    @property
+    def cooperating_agents(self):
+        """Number of agents that cooperate."""
+        return len([a for a in self.agents if a.move == "C"])

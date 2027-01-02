@@ -44,6 +44,7 @@ from mesa.examples.basic.conways_game_of_life.model import GameOfLifeScenario
 from mesa.examples.basic.schelling.agents import SchellingAgent
 from mesa.examples.basic.schelling.model import SchellingScenario
 from mesa.examples.basic.virus_on_network.model import VirusScenario
+from mesa.visualization.utils import get_plot_data
 
 each_example = pytest.mark.parametrize(
     ("app", "make_model"),
@@ -370,13 +371,10 @@ def test_sugarscape_g1mt():  # noqa: D103
 
 def test_wolf_sheep_app_draws_animals_at_their_position():
     """An animal is as far from the middle of its patch as it is in the meadow."""
-    from mesa.examples.advanced.wolf_sheep import app  # noqa: PLC0415
-
     model = WolfSheep(scenario=WolfSheepScenario(rng=42))
     model.run_for(5)
     for animal in [*model.agents_by_type[Sheep], *model.agents_by_type[Wolf]]:
-        portrayal = app.wolf_sheep_portrayal(animal)
-        offset = np.subtract([portrayal.x, portrayal.y], animal.cell.coordinate)
+        offset = np.subtract([animal.map_x, animal.map_y], animal.cell.coordinate)
         assert offset == pytest.approx(animal.position - animal.cell.position)
 
 
@@ -408,6 +406,19 @@ def test_wolf_sheep_initial_grass(grass_regrowth_time):
     grass = WolfSheep(scenario=scenario).agents_by_type[GrassPatch]
     share = len(grass.select(lambda a: a.fully_grown)) / len(grass)
     assert 0.45 < share < 0.55
+
+
+def test_wolf_sheep_grass_after_regrowth():
+    """The plot should count the same grown patches as the meadow at each tick."""
+    model = WolfSheep(scenario=WolfSheepScenario(grass_regrowth_time=1, rng=42))
+    grass = model.agents_by_type[GrassPatch]
+    get_plot_data(model, "population")  # starts the recorder, as opening the page does
+    meadow = []
+    for _ in range(3):
+        meadow.append(sum(patch.fully_grown for patch in grass))
+        model.run_for(1)
+    data, _ = get_plot_data(model, "population", "n_grass")
+    assert data["n_grass"].tolist() == meadow
 
 
 def test_alliance_formation_network_has_every_agent():

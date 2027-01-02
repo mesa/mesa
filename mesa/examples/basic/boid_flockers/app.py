@@ -13,8 +13,6 @@ for angle in range(0, 360, 10):
 
 
 def boid_draw(agent):
-    neighbors = len(agent.neighbors)
-
     # The marker points up (+y), so rotate it by the angle from +y
     deg = agent.angle - 90
     # Round to nearest 10 degrees
@@ -24,7 +22,7 @@ def boid_draw(agent):
     boid_style = AgentPortrayalStyle(
         color="red", size=20, marker=MARKER_CACHE[rounded_deg]
     )
-    if neighbors >= 2:
+    if agent.n_neighbors >= 2:
         boid_style.update(("color", "green"), ("marker", MARKER_CACHE[rounded_deg]))
     return boid_style
 
@@ -79,7 +77,7 @@ def create_renderer(model):
             model,
             backend="matplotlib",
         )
-        .setup_agents(boid_draw)
+        .setup_agents(boid_draw, ["angle", "n_neighbors"])
         .render()
     )
 

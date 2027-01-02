@@ -237,6 +237,89 @@ from mesa.visualization import make_plot_component
 
 - Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
 
+### Plots show a state of the model
+
+`make_plot_component` no longer reads the `DataCollector`. Add what you want to plot to `model.states`, and use the name of that state for the plot. If a reporter is a function, make it a property of the model:
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.datacollector = DataCollector({"Wolves": lambda m: len(m.agents_by_type[Wolf])})
+        self.datacollector.collect(self)
+
+    def step(self):
+        ...
+        self.datacollector.collect(self)
+
+make_plot_component("Wolves")
+
+# New
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.states.track_model("population", fields=["n_wolves", "n_sheep"])
+
+    @property
+    def n_wolves(self):
+        return len(self.agents_by_type[Wolf])
+
+make_plot_component("population")
+```
+
+A plot shows all fields of the state, or only the ones that you give:
+
+```python
+make_plot_component("population", {"n_wolves": "tab:orange"})
+```
+
+A name such as `"Water depth (cm)"` can't be an attribute. Set it as the label of the plot instead:
+
+```python
+make_plot_component(
+    "water", "depth", post_process=lambda ax: ax.set_ylabel("Water depth (cm)")
+)
+```
+
+The first value of a field sets its type. If a value starts at `0` and can be `0.5` later, start it at `0.0`, or give its type with `schema={"depth": float}` in `track_model`.
+
+The x-axis is now the time of the model, and was the number of the row in the `DataCollector`. A plot has one point for each time unit, which is added when the model leaves that time. So the values are from after all events at that time, also after events that run after `step()`, and the current time isn't in the plot yet.
+
+A plot starts when the page opens. If the model already ran before that, the plot doesn't show those steps.
+
+- Ref: [Discussion #4484](https://github.com/mesa/mesa/discussions/4484)
+
+### `SolaraViz` can draw the space from snapshots
+
+`SolaraViz` can also draw the space from the last snapshot of a `Recorder`, so that it shows the same moment as the plots. Give `setup_agents` the names of the attributes that your portrayal uses:
+
+```python
+# Old
+def agent_portrayal(agent):
+    if isinstance(agent, Wolf):
+        return AgentPortrayalStyle(color="red")
+    return AgentPortrayalStyle(color="green" if agent.fully_grown else "brown")
+
+renderer = SpaceRenderer(model).setup_agents(agent_portrayal)
+
+# New
+def agent_portrayal(agent):
+    if agent.agent_type == "Wolf":
+        return AgentPortrayalStyle(color="red")
+    return AgentPortrayalStyle(color="green" if agent.fully_grown else "brown")
+
+renderer = SpaceRenderer(model).setup_agents(agent_portrayal, "fully_grown")
+```
+
+The portrayal then gets a row of the snapshot instead of the agent:
+
+- It has `x`, `y`, the name of the class as `agent_type`, and the attributes that you named. If it uses an attribute that the agent doesn't have, it gets an error, as with the agent itself.
+- An attribute has to be a number, a string, a boolean or an `Enum`. An `Enum` is stored as its name, so compare with `State.INFECTED.name`. An `IntEnum` stays a number. For anything else, such as `len(agent.neighbors)`, add a property to the agent.
+- The page draws a time once the model leaves it, just like the plots. So the space doesn't change yet after the first step.
+
+If you don't give names, your portrayal still gets the agent, and the page draws the space as it is now. Property layers follow the agents. If you only draw layers, the page always uses snapshots.
+
 ### `JupyterViz` alias removed
 
 `JupyterViz` was renamed to `SolaraViz` in Mesa 3.0. The old name has now been removed.

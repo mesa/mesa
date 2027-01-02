@@ -7,7 +7,8 @@ backends, supporting various space types and visualization components.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ from mesa.discrete_space import (
     VoronoiGrid,
 )
 from mesa.experimental.continuous_space import ContinuousSpace
+from mesa.experimental.data_collection import Recorder
 from mesa.visualization.backends import AltairBackend, MatplotlibBackend
 from mesa.visualization.space_drawers import (
     ContinuousSpaceDrawer,
@@ -33,6 +35,7 @@ from mesa.visualization.space_drawers import (
     OrthogonalSpaceDrawer,
     VoronoiSpaceDrawer,
 )
+from mesa.visualization.space_snapshot import AgentRow, DrawnAgents, DrawnLayers
 from mesa.visualization.utils import _POINTS_TO_PIXELS
 
 OrthogonalGrid = OrthogonalMooreGrid | OrthogonalVonNeumannGrid
@@ -82,9 +85,14 @@ class SpaceRenderer:
         self.draw_space_kwargs = {}
 
         self.agent_portrayal = None
+        self.agent_attributes = None
         self.property_layer_portrayal = None
 
         self.post_process_func = None
+
+        # The recorded agents and layers to draw, or None to draw the model as it is now
+        self.snapshot = None
+        self._recorder = None
 
         self.backend = backend
 
@@ -158,6 +166,63 @@ class SpaceRenderer:
         if viz_dims is not None and hasattr(self.space_drawer, "set_viz_dims"):
             self.space_drawer.set_viz_dims(viz_dims)
 
+    def start_recording(self, model: mesa.Model):
+        """Record the agents and layers of a model, if that wasn't started before.
+
+        This does nothing if `setup_agents` didn't get attributes, because the portrayal
+        then needs the agents themselves.
+
+        Args:
+            model: The model to draw.
+        """
+        # After a reset, the model has another space
+        self.space = self._find_space(model)
+        if self.agent_portrayal is not None and self.agent_attributes is None:
+            return
+        if self._recorder is not None and self._recorder.model is model:
+            return
+        self._recorder = Recorder(model, window_size=1)
+        number = len(list(model.states))  # another renderer can use this model too
+        if self.agent_portrayal is not None:
+            self._record("agents", self._create_agents_state(f"_agents_{number}"))
+        if self.property_layer_portrayal is not None:
+            self._record("layers", DrawnLayers(f"_layers_{number}", self.space))
+
+    def use_last_snapshot(self, model: mesa.Model):
+        """Draw what was recorded last, instead of the model as it is now.
+
+        A ``Recorder`` stores a time when the model leaves it, also for the plots. So
+        there is no snapshot until the first step, and the model is drawn as it is now.
+
+        Args:
+            model: The model to draw.
+        """
+        self.start_recording(model)
+        self.snapshot = None
+        if self._recorder is None:
+            return
+        snapshot = {}
+        for name, details in self._recorder.summary()["datasets_detail"].items():
+            if details["last_recorded"] is None:
+                return
+            table = self._recorder.datasets[name].to_arrow()
+            # A snapshot without agents isn't stored, so these are from before that
+            if table.num_rows and table["time"][0].as_py() < details["last_recorded"]:
+                table = table.slice(0, 0)
+            snapshot[name] = table
+        self.snapshot = snapshot
+
+    def _record(self, name, state):
+        """Add the state to the model, and record it."""
+        self._recorder.model.states.add_state(state)
+        self._recorder.record(state, name=name)
+
+    def _create_agents_state(self, name="agents"):
+        """Return a state with where and how to draw each agent."""
+        self._update_space_drawer()
+        viz_dims = getattr(self.space_drawer, "viz_dims", None)
+        return DrawnAgents(name, self.space, self.agent_attributes, viz_dims)
+
     def _map_coordinates(self, arguments):
         """Map agent coordinates to appropriate space coordinates.
 
@@ -202,6 +267,7 @@ class SpaceRenderer:
     def setup_agents(
         self,
         agent_portrayal: Callable,
+        attributes: str | Iterable[str] | None = None,
         *,
         cmap: str | list | Colormap | None = None,
         vmin: float | None = None,
@@ -218,6 +284,14 @@ class SpaceRenderer:
         Args:
             agent_portrayal (Callable): Function that takes an agent and returns AgentPortrayalStyle,
                 or None to leave the agent out of the drawing.
+            attributes: The names of the agent attributes that the portrayal uses, such
+                as "wealth" or ["wealth", "happy"]. The portrayal then gets a row of a
+                snapshot instead of the agent, with these attributes, ``x``, ``y``, and
+                the name of its class as ``agent_type``. If the portrayal uses an
+                attribute that the agent doesn't have, it gets an error, as with the agent
+                itself. An Enum is stored as its name. `SolaraViz` can then draw the space
+                at the same moment as the plots. Without names, the portrayal gets the
+                agent itself.
             cmap: Colormap for agents whose color is a number, as a name, a list
                 of colors or a Matplotlib Colormap. Defaults to "viridis".
             vmin: The value drawn in the first color of cmap. Defaults to the
@@ -235,7 +309,8 @@ class SpaceRenderer:
 
         Raises:
             ValueError: If both vmin and vmax are given and vmin is greater than vmax,
-                or if colorbar_label is given without colorbar.
+                if colorbar_label is given without colorbar, or if attributes has a
+                name that every row already has.
         """
         if vmin is not None and vmax is not None and vmin > vmax:
             raise ValueError(
@@ -243,6 +318,16 @@ class SpaceRenderer:
             )
         if colorbar_label is not None and not colorbar:
             raise ValueError("colorbar_label needs colorbar=True")
+        if attributes is not None:
+            attributes = [attributes] if isinstance(attributes, str) else [*attributes]
+            for name in ("time", "x", "y", "agent_type"):
+                if name in attributes:
+                    raise ValueError(
+                        f"The attributes can't include {name!r}, because every row of "
+                        "the snapshot already has a time, x, y and agent_type. If your "
+                        f"agent has another {name!r}, add a property with a different "
+                        "name to it."
+                    )
 
         color_scale = {"cmap": cmap, "vmin": vmin, "vmax": vmax}
         kwargs.update({k: v for k, v in color_scale.items() if v is not None})
@@ -250,6 +335,10 @@ class SpaceRenderer:
             kwargs.update(colorbar=True, colorbar_label=colorbar_label)
 
         self.agent_portrayal = agent_portrayal
+        self.agent_attributes = attributes
+        # A new recorder has to record these attributes. The old one stops by itself,
+        # because the model only has a weak reference to it.
+        self._recorder = None
         self.draw_agent_kwargs = self._resolve_chart_size(kwargs)
         self.agent_mesh = None
 
@@ -271,6 +360,7 @@ class SpaceRenderer:
             SpaceRenderer: The current instance for method chaining.
         """
         self.property_layer_portrayal = property_layer_portrayal
+        self._recorder = None
         self.property_layer_mesh = None
 
         return self
@@ -379,8 +469,11 @@ class SpaceRenderer:
         self._update_space_drawer()
 
         # Prepare data for agent plotting
+        space = self.space
+        if self.agent_attributes is not None:
+            space = SimpleNamespace(agents=self._get_agent_rows())
         arguments = self.backend_renderer.collect_agent_data(
-            self.space, self.agent_portrayal, default_size=self.space_drawer.s_default
+            space, self.agent_portrayal, default_size=self.space_drawer.s_default
         )
         arguments = self._map_coordinates(arguments)
 
@@ -388,6 +481,21 @@ class SpaceRenderer:
             arguments, **{**self._get_altair_chart_size(), **self.draw_agent_kwargs}
         )
         return self.agent_mesh
+
+    def _get_agent_rows(self) -> list[AgentRow]:
+        """Return the recorded agents, or a new snapshot of them."""
+        if self.snapshot is None:
+            time = next((agent.model.time for agent in self.space.agents), 0.0)
+            rows = self._create_agents_state().take_snapshot(time)
+        else:
+            rows = self.snapshot["agents"]
+        agents = []
+        for row in rows.to_pylist():
+            # So the portrayal gets an error, as it does from the agent itself
+            for name in row.pop("_missing").split():
+                del row[name]
+            agents.append(AgentRow(**row))
+        return agents
 
     def draw_property_layer(self):
         """Draw property layers on the space.
@@ -415,6 +523,12 @@ class SpaceRenderer:
             raise Exception("No property layers were found on the space.")
 
         self._update_space_drawer()
+        if self.snapshot is not None:
+            layers = self.snapshot["layers"]
+            property_layers = self._recorder.datasets["layers"].state.read(layers)
+            if isinstance(self.space, Network):
+                positions = zip(layers["x"].to_pylist(), layers["y"].to_pylist())
+                self.space_drawer.pos = dict(enumerate(positions))
         kwargs = self._get_altair_chart_size()
         if isinstance(self.space, Network):
             # A layer colors the nodes, so it has the size of the nodes
