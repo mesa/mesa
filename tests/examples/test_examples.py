@@ -416,10 +416,10 @@ def test_wolf_sheep_grass_after_regrowth():
     model = WolfSheep(scenario=WolfSheepScenario(grass_regrowth_time=1, rng=42))
     grass = model.agents_by_type[GrassPatch]
     get_plot_data(model, "population")  # starts the recorder, as opening the page does
-    meadow = []
+    meadow = [sum(patch.fully_grown for patch in grass)]
     for _ in range(3):
-        meadow.append(sum(patch.fully_grown for patch in grass))
         model.run_for(1)
+        meadow.append(sum(patch.fully_grown for patch in grass))
     data, _ = get_plot_data(model, "population", "n_grass")
     assert data["n_grass"].tolist() == meadow
 

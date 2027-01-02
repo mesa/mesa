@@ -49,7 +49,6 @@ from mesa.visualization.solara_viz import (
 from mesa.visualization.space_renderer import SpaceRenderer
 from mesa.visualization.utils import (
     force_update,
-    get_plot_data,
     record_model_states,
     update_counter,
 )
@@ -166,7 +165,6 @@ def test_altair_plot_attribute_names(attribute, measure, mocker):
     model.run_for(1)
     for name, (_, second) in values.items():
         setattr(model, name, second)
-    model.run_for(1)
 
     _, context = solara.render(plot(model), handle_error=False)
     context.close()
@@ -2373,8 +2371,6 @@ def test_single_point_is_drawn(model, backend, measure):
             return plots[0].to_dict()["mark"].get("point", False)
         return all(line.get_marker() == "o" for line in plots[0].lines)
 
-    get_plot_data(model, "population")  # starts the recorder, as opening the page does
-    model.run_for(1)
     assert has_dots()
     model.run_for(1)
     assert not has_dots()
@@ -2387,8 +2383,7 @@ def _shown_model(measures, rows):
         setattr(model, name, 1)
     model.states.track_model("data", fields=measures)
     record_model_states(model)
-    for _ in range(rows):
-        model.run_for(1)
+    model.run_for(rows - 1)
     return model
 
 

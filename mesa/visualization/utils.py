@@ -249,4 +249,6 @@ def get_plot_data(
             )
 
     history = record_model_states(model)[state].to_pandas().set_index("time")
+    # A recorder stores a time when the model leaves it, so add the current moment
+    history.loc[model.time] = found.data
     return history[names].astype(float), measure

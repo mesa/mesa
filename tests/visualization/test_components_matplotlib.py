@@ -87,7 +87,7 @@ def _get_line(ax):
 
 
 def test_plot_has_the_value_at_every_time_unit():
-    """A plot has the state after all events at each time that the model has left."""
+    """A plot has the state after all events at each time, and ends at the current one."""
     model = _Counter()
     axes = []
     plot, _ = make_plot_component("count", post_process=axes.append)
@@ -97,7 +97,7 @@ def test_plot_has_the_value_at_every_time_unit():
         _, rc = solara.render(plot(model), handle_error=False)
         rc.close()
         expected = {t: v for t, v in VALUES.items() if t < time}
-        assert _get_line(axes[-1]) == expected
+        assert _get_line(axes[-1]) == expected | {time: model.value}
 
     # The recorder also stores the time at which a run ends
     model.stop()
