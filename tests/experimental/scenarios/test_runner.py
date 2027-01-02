@@ -30,14 +30,16 @@ from mesa import Model
 from mesa.experimental.data_collection import Dataset, Recorder
 from mesa.experimental.scenarios import (
     DiskStore,
+    FailureInfo,
+    FailureOrigin,
     InMemoryStore,
     RunConfiguration,
+    RunId,
     TooManyFailuresException,
     run_scenarios,
 )
-from mesa.experimental.scenarios.exceptions import FailureInfo, FailureOrigin
 from mesa.experimental.scenarios.runner import _is_mpi_executor, _safe_call
-from mesa.experimental.scenarios.store import InMemoryWriter, RunId
+from mesa.experimental.scenarios.store import InMemoryWriter
 from mesa.scenarios import Scenario
 
 # Python 3.12 and 3.13 warn on Linux when a process pool forks, and pytest.warns
