@@ -499,7 +499,7 @@ self.schedule.step()
 ```
 With:
 ```python
-for agent_class in self.agent_types:
+for agent_class in list(self.agents_by_type):
     self.agents_by_type[agent_class].shuffle_do("step")
 ```
 

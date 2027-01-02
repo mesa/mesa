@@ -350,8 +350,18 @@ def test_agent_remove_cleans_up_datasets():
     assert len(dataset) == 0
 
 
-def test_agent_advance_is_noop():
-    """Test that advance() is a no-op."""
+def test_agent_advance_warns():
+    """Agent.advance() gives a warning, but an advance() of your own doesn't."""
+
+    class OwnAdvance(Agent):
+        def advance(self):
+            self.advanced = True
+
     model = Model()
-    agent = AgentTest(model)
-    assert agent.advance() is None
+    agent = OwnAdvance(model)
+    model.agents.do("advance")
+    assert agent.advanced
+
+    AgentTest(model)
+    with pytest.warns(FutureWarning, match="AgentTest"):
+        model.agents.do("advance")
