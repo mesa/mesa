@@ -14,8 +14,8 @@ from mesa.visualization.utils import (
     _PLOT_SIZE_STEP,
     _ChartFit,
     _fit_plot_size,
-    check_altair_row_limit,
     convert_to_vega_color,
+    draw_altair_chart,
     missing_measure_message,
     split_measures,
     update_counter,
@@ -198,7 +198,6 @@ def PlotAltair(
     if post_process is not None:
         chart = post_process(chart)
 
-    check_altair_row_limit(chart)
     return _FittedPlot(chart)
 
 
@@ -215,7 +214,7 @@ def _FittedPlot(chart: alt.TopLevelMixin):
     own_size = getattr(chart, "width", None), getattr(chart, "height", None)
     if not all(isinstance(side, int | float) for side in own_size):
         # Several plots next to each other, or a size such as "container"
-        solara.FigureAltair(chart)
+        draw_altair_chart(chart)
         return
 
     size = tuple(min(own, left) for own, left in zip(own_size, room))
@@ -226,4 +225,4 @@ def _FittedPlot(chart: alt.TopLevelMixin):
             set_room(new_room)
 
     _ChartFit(event_measured=on_measured)
-    solara.FigureAltair(chart.properties(width=size[0], height=size[1]))
+    draw_altair_chart(chart.properties(width=size[0], height=size[1]))

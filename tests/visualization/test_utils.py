@@ -7,11 +7,13 @@ import altair as alt
 import numpy as np
 import pandas as pd
 import pytest
+import solara
+from IPython.display import display
 
 from mesa.visualization.utils import (
-    check_altair_row_limit,
     convert_to_vega_color,
     convert_to_vega_value,
+    draw_altair_chart,
     get_marker_zoom,
 )
 
@@ -95,10 +97,10 @@ def _chart(rows):
     return alt.Chart(pd.DataFrame({"x": range(rows)})).mark_point().encode(x="x:Q")
 
 
-def test_check_altair_row_limit_accepts_chart_at_limit():
+def test_draw_altair_chart_accepts_chart_at_limit():
     """5000 rows is still allowed."""
     with alt.data_transformers.enable("default"):
-        check_altair_row_limit(_chart(5000))
+        draw_altair_chart(_chart(5000))
 
 
 @pytest.mark.parametrize(
@@ -111,46 +113,34 @@ def test_check_altair_row_limit_accepts_chart_at_limit():
     ],
     ids=["single", "layer", "hconcat", "vconcat"],
 )
-def test_check_altair_row_limit_rejects_chart_over_limit(build):
+def test_draw_altair_chart_rejects_chart_over_limit(build):
     """Every kind of chart reports the limit and keeps Altair's own error."""
     with (
         alt.data_transformers.enable("default"),
         pytest.raises(alt.MaxRowsError, match="disable_max_rows") as error,
     ):
-        check_altair_row_limit(build(_chart(5001)))
+        draw_altair_chart(build(_chart(5001)))
 
     assert isinstance(error.value.__cause__, alt.MaxRowsError)
     assert "5001" in str(error.value.__cause__)
 
 
-def test_check_altair_row_limit_respects_a_raised_limit():
+def test_draw_altair_chart_respects_a_raised_limit():
     """A user's own limit is the one that is checked."""
     with alt.data_transformers.enable("default", max_rows=6000):
-        check_altair_row_limit(_chart(6000))
+        draw_altair_chart(_chart(6000))
         with pytest.raises(alt.MaxRowsError):
-            check_altair_row_limit(_chart(6001))
+            draw_altair_chart(_chart(6001))
 
 
-def test_check_altair_row_limit_skips_conversion_when_limit_lifted():
-    """With the limit lifted, the chart is not converted a second time."""
-    chart = Mock()
-    with alt.data_transformers.enable("default"):
-        alt.data_transformers.disable_max_rows()
-        check_altair_row_limit(chart)
-
-    chart.to_dict.assert_not_called()
-
-
-def test_check_altair_row_limit_accepts_transformer_without_limit(
-    tmp_path, monkeypatch
-):
+def test_draw_altair_chart_accepts_transformer_without_limit(tmp_path, monkeypatch):
     """The json transformer stores data in files and has no row limit."""
     monkeypatch.chdir(tmp_path)
     with alt.data_transformers.enable("json"):
-        check_altair_row_limit(_chart(5001))
+        draw_altair_chart(_chart(5001))
 
 
-def test_check_altair_row_limit_passes_other_errors_through():
+def test_draw_altair_chart_passes_other_errors_through():
     """A chart that fails for another reason reports that reason."""
     chart = Mock()
     chart.to_dict.side_effect = ValueError("bad encoding")
@@ -158,4 +148,55 @@ def test_check_altair_row_limit_passes_other_errors_through():
         alt.data_transformers.enable("default"),
         pytest.raises(ValueError, match="bad encoding"),
     ):
-        check_altair_row_limit(chart)
+        draw_altair_chart(chart)
+
+
+def test_altair_chart_stays_in_the_page(solara_test, page_session):
+    """New data is drawn in the same chart, also if it comes in faster than every 100 ms.
+
+    ``solara.FigureAltair`` makes a new chart each time, and waits for 100 ms without
+    new data before it draws.
+    """
+    count = solara.reactive(1)
+
+    @solara.component
+    def Chart():
+        rows = pd.DataFrame({"x": range(count.value)})
+        draw_altair_chart(alt.Chart(rows).mark_point().encode(x="x").interactive())
+
+    display(Chart())
+    canvas = page_session.locator(".vega-embed canvas")
+    canvas.wait_for()
+    canvas.evaluate("canvas => { window.firstCanvas = canvas; }")
+    before = canvas.screenshot()
+    for _ in range(30):
+        count.value += 1
+        page_session.wait_for_timeout(20)
+
+    assert canvas.screenshot() != before
+    assert canvas.evaluate("canvas => canvas === window.firstCanvas")
+
+
+def test_new_altair_chart_cleans_up_the_old_one(solara_test, page_session):
+    """Vega keeps a chart in memory until it's told that the chart is gone."""
+    size = solara.reactive(1)
+
+    @solara.component
+    def Chart():
+        # Another mark needs another chart
+        draw_altair_chart(_chart(3).mark_point(size=size.value))
+
+    display(Chart())
+    page_session.locator(".vega-embed canvas").wait_for()
+    browser = page_session.context.new_cdp_session(page_session)
+
+    def count_elements():
+        browser.send("HeapProfiler.collectGarbage")
+        return browser.send("Memory.getDOMCounters")["nodes"]
+
+    before = count_elements()
+    for _ in range(10):
+        size.value += 1
+        page_session.wait_for_timeout(100)
+
+    assert count_elements() < before + 100

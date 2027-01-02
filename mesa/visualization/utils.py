@@ -3,10 +3,12 @@
 import datetime
 from collections.abc import Callable
 from enum import Enum
+from pathlib import Path
 
 import numpy as np
 import solara
 from matplotlib.colors import to_hex
+from solara.widgets import VegaLite
 
 # Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
 _POINTS_TO_PIXELS = 100 / 72
@@ -45,36 +47,35 @@ def force_update():  # noqa: D103
     update_counter.value += 1
 
 
-def check_altair_row_limit(chart):
-    """Raise a readable error if a chart has more rows than Altair allows.
+class _VegaChart(VegaLite):
+    """Solara's widget for a chart, with our own code for the browser."""
 
-    Solara renders a chart through Altair's ``_repr_mimebundle_``, which catches
-    every exception and returns an empty bundle, so a chart over the row limit
-    only fails with ``KeyError: 0``. This converts the chart first, so that
-    Altair's ``MaxRowsError`` reaches the user. Call it before each
-    ``solara.FigureAltair``.
+    template_file = str(Path(__file__).parent / "altair_chart.vue")
+
+
+def draw_altair_chart(chart):
+    """Draw an Altair chart in the page, instead of ``solara.FigureAltair``.
+
+    The chart stays in the page as long as only its data changes. So it keeps up at any
+    play interval, and a plot stays zoomed in while the model plays.
 
     Args:
-        chart: The Altair chart that is about to be drawn.
+        chart: The Altair chart to draw.
 
     Raises:
         altair.MaxRowsError: If a dataset of the chart is over the row limit.
     """
     import altair as alt  # noqa: PLC0415
 
-    # Converting takes time on every update, so skip it when the limit is lifted
-    if alt.data_transformers.options.get("max_rows", 5000) is None:
-        return
-
     try:
-        # The same conversion that Altair does when Solara renders the chart
-        chart.to_dict(context={"pre_transform": False})
+        spec = chart.to_dict(context={"pre_transform": False})
     except alt.MaxRowsError as error:
         raise alt.MaxRowsError(
             "The chart has more rows than Altair allows (5000 by default). "
             "To lift the limit, call alt.data_transformers.disable_max_rows() "
             "once before starting SolaraViz."
         ) from error
+    return _VegaChart.element(spec=spec)
 
 
 # Smallest plot an Altair chart is fitted to, and the change in pixels that makes
