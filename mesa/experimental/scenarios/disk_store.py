@@ -572,7 +572,7 @@ class DiskStore:
         }
 
     def failed(self) -> dict[RunId, RunRecord]:
-        """Return all failed runs."""
+        """Return all failed runs. See ``Store.failed``."""
         return {rid: r for rid, r in self._records.items() if r.status == Status.FAILED}
 
     def pending(self) -> dict[RunId, RunRecord]:

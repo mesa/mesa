@@ -322,7 +322,11 @@ class Store(Protocol):
         ...
 
     def failed(self) -> dict[RunId, RunRecord]:
-        """Return all failed RunIds and their run record."""
+        """Return all failed RunIds and their run record.
+
+        If the executor broke, this includes the runs that it didn't finish. The
+        ``failure.origin`` of their record is ``FailureOrigin.ABORTED``.
+        """
         ...
 
     def pending(self) -> dict[RunId, RunRecord]:
@@ -493,7 +497,7 @@ class InMemoryStore:
         return {rid: r for rid, r in self._runs.items() if r.status == Status.SUCCEEDED}
 
     def failed(self) -> dict[RunId, RunRecord]:
-        """Return all failed runs."""
+        """Return all failed runs. See ``Store.failed``."""
         return {rid: r for rid, r in self._runs.items() if r.status == Status.FAILED}
 
     def pending(self) -> dict[RunId, RunRecord]:
