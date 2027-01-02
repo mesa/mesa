@@ -13,7 +13,6 @@ import pandas as pd
 import pyarrow as pa
 
 from mesa.experimental.scenarios.exceptions import (
-    ScenarioAbortedException,
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
@@ -33,7 +32,6 @@ class Status(Enum):
     PENDING = "PENDING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
-    ABORTED = "ABORTED"
 
 
 @dataclass(frozen=True)
@@ -212,8 +210,8 @@ class Store(Protocol):
         """Return the pickleable, write-only handle to hand to workers."""
         ...
 
-    def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Return the output of one run, with only the outputs that run made."""
+    def retrieve_output(self, run_id: RunId) -> dict[str, pa.Table]:
+        """Return the output of one run, as the Arrow tables that it made."""
         ...
 
     def to_arrow(
@@ -311,14 +309,6 @@ class Store(Protocol):
         """
         ...
 
-    def mark_aborted(self, run_id: RunId, failure: FailureInfo) -> None:
-        """Record that a run was aborted (e.g. because the executor pool broke).
-
-        For a run to be marked, the scenario should first have been registered via write_scenarios.
-
-        """
-        ...
-
     def status(self) -> pd.DataFrame:
         """One row per scenario: pending / succeeded / failed."""
         ...
@@ -332,15 +322,15 @@ class Store(Protocol):
         ...
 
     def failed(self) -> dict[RunId, RunRecord]:
-        """Return all failed RunIds and their run record."""
+        """Return all failed RunIds and their run record.
+
+        If the executor broke, this includes the runs that it didn't finish. The
+        ``failure.origin`` of their record is ``FailureOrigin.ABORTED``.
+        """
         ...
 
     def pending(self) -> dict[RunId, RunRecord]:
         """Return all pending RunIds and their run record."""
-        ...
-
-    def aborted(self) -> dict[RunId, RunRecord]:
-        """Return all aborted RunIds and their run record."""
         ...
 
 
@@ -396,22 +386,16 @@ class InMemoryStore:
         """Return the pickleable, write-only handle to hand to workers."""
         return InMemoryWriter()
 
-    def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
-        """Return the output of one run.
-
-        The DataFrames are made anew on each call, so you can change them without
-        changing the stored output.
-        """
+    def retrieve_output(self, run_id: RunId) -> dict[str, pa.Table]:
+        """Return the output of one run, as the Arrow tables that it made."""
         record = self._get_record(run_id)
         if record.status == Status.PENDING:
             raise ScenarioNotReadyException(run_id)
         if record.status == Status.FAILED:
             raise ScenarioFailedException(run_id, record.failure)
-        if record.status == Status.ABORTED:
-            raise ScenarioAbortedException(run_id, record.failure)
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
-        return {name: table.to_pandas() for name, table in record.output.items()}
+        return dict(record.output)
 
     def to_arrow(
         self, name: str, parameters: str | Iterable[str] | None = None
@@ -492,12 +476,6 @@ class InMemoryStore:
         record.status = Status.FAILED
         record.failure = failure
 
-    def mark_aborted(self, run_id: RunId, failure: FailureInfo) -> None:
-        """Record that a run was aborted (e.g. because the executor pool broke)."""
-        record = self._get_record(run_id)
-        record.status = Status.ABORTED
-        record.failure = failure
-
     def status(self) -> pd.DataFrame:
         """One row per design point: pending / succeeded / failed."""
         idx = pd.MultiIndex.from_tuples(
@@ -519,13 +497,9 @@ class InMemoryStore:
         return {rid: r for rid, r in self._runs.items() if r.status == Status.SUCCEEDED}
 
     def failed(self) -> dict[RunId, RunRecord]:
-        """Return all failed runs."""
+        """Return all failed runs. See ``Store.failed``."""
         return {rid: r for rid, r in self._runs.items() if r.status == Status.FAILED}
 
     def pending(self) -> dict[RunId, RunRecord]:
         """Return all pending runs."""
         return {rid: r for rid, r in self._runs.items() if r.status == Status.PENDING}
-
-    def aborted(self) -> dict[RunId, RunRecord]:
-        """Return all aborted runs."""
-        return {rid: r for rid, r in self._runs.items() if r.status == Status.ABORTED}

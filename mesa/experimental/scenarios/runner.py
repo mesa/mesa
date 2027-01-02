@@ -63,7 +63,7 @@ class RunConfiguration:
     methods
 
     - ``instantiate_model`` — construct a Model from a Scenario (default:
-      ``model_class(*model_args, scenario=scenario, **model_kwargs)``).
+      ``model_class(scenario=scenario, **model_kwargs)``).
     - ``run_model`` — advance the model. Default delegates to ``model.run_until`` based on the ``until`` attribute, then stops the model.
       Override for alternative run control
     - ``extract_output`` — return a dict with outcome names as keys and Arrow tables as values
@@ -79,7 +79,6 @@ class RunConfiguration:
         model_class: type[Model],
         *,
         until: float | int | np.integer | np.floating,
-        model_args: list[Any] | None = None,
         model_kwargs: dict[str, Any] | None = None,
         outcomes: str | list[str] | None = None,
         data_recorder_attr_name="data_recorder",
@@ -92,8 +91,7 @@ class RunConfiguration:
                 number (Python or NumPy), later than the time at which the model
                 starts. For models with endogenous stopping conditions, use something like
                 sys.maxsize or a very large float.
-            model_args: any additional model arguments
-            model_kwargs: any additional model keyword arguments
+            model_kwargs: any additional arguments of the model, by name
             outcomes: the outcomes to extract. If None, extract all outcomes.
             data_recorder_attr_name : the name of the data recorder attribute to use on the model
         """
@@ -107,7 +105,6 @@ class RunConfiguration:
             raise ValueError(f"until must be positive and finite, got {until}")
 
         self.model_class = model_class
-        self.model_args = [] if model_args is None else model_args
         self.model_kwargs = {} if model_kwargs is None else model_kwargs
         self.until = until
 
@@ -139,9 +136,7 @@ class RunConfiguration:
 
     def instantiate_model(self, scenario: Scenario) -> Model:
         """Instantiate the model."""
-        return self.model_class(
-            *self.model_args, scenario=scenario, **self.model_kwargs
-        )
+        return self.model_class(scenario=scenario, **self.model_kwargs)
 
     def run_model(self, model: Model) -> None:
         """Run the model and stop it, so the run has an explicit end.
@@ -182,7 +177,7 @@ class RunConfiguration:
             model = self.instantiate_model(scenario)
         except Exception as e:
             raise ModelInstantiationException(
-                self.model_class, self.model_args, self.model_kwargs, scenario
+                self.model_class, self.model_kwargs, scenario
             ) from e
 
         try:
@@ -361,12 +356,10 @@ def run_scenarios(
             a filesystem every rank can reach; workers then write their own
             output and only small references travel to rank 0.
         store: the Storage backend to use
-            If None, a new ``InMemoryStore`` is created, which you only get once
-            this function returns. To keep the results when the sweep doesn't
-            finish, because of ``max_failures`` or because you interrupt it,
-            create the store yourself and pass it in. If you interrupt it,
-            runs that haven't started yet are canceled and stay pending. You can
-            then continue the sweep with ``resume_scenarios``.
+            If None, a new ``InMemoryStore`` is created. To keep the results
+            when you interrupt the sweep, create the store yourself and pass it
+            in. Runs that haven't started yet are then canceled and stay pending,
+            and you can continue the sweep with ``resume_scenarios``.
         progress: whether to display the progress
             Display a progress bar via ``tqdm`` if installed.
         max_failures: how many runs may fail before the sweep is stopped
@@ -374,41 +367,38 @@ def run_scenarios(
             fraction of all scenarios. With 0, the first failure stops the sweep.
             If None, the sweep always continues to the end. When more runs have
             failed, runs that have started are finished and recorded, and the
-            others stay pending. Aborted runs don't count.
+            others stay pending. Runs that were aborted because the executor
+            broke don't count.
 
     Returns: a Store instance
 
     Raises:
         TooManyFailuresException: if more runs failed than max_failures allows.
-            Pass your own store to keep what was recorded until then.
+            Its ``store`` holds what was recorded until then.
         TypeError: if max_failures is not an integer or float, or is a boolean.
         ValueError: if max_failures is a negative integer, or a float not in the
             range (0.0, 1.0].
 
     Warns:
-        UserWarning: if any run failed or was aborted. The other runs are kept.
+        UserWarning: if any run failed. The other runs are kept.
 
     Examples:
         Stop when more than 10 runs have failed, and look at what went wrong::
 
-            store = InMemoryStore()
             try:
-                run_scenarios(scenarios, config, store=store, max_failures=10)
-            except TooManyFailuresException:
-                print(store.failed())
+                store = run_scenarios(scenarios, config, max_failures=10)
+            except TooManyFailuresException as e:
+                print(e.store.failed())
 
     """
-    is_own_store = store is None
-    if is_own_store:
+    if store is None:
         store = InMemoryStore()
     _warn_if_mpi_without_disk(executor, store)
 
     scenarios = list(scenarios)
     allowed = _resolve_max_failures(max_failures, scenarios)
     store.write_scenarios(scenarios, config)
-    return _run(
-        scenarios, config, store, executor, progress, allowed, is_own_store=is_own_store
-    )
+    return _run(scenarios, config, store, executor, progress, allowed)
 
 
 def resume_scenarios(
@@ -468,14 +458,14 @@ def resume_scenarios(
             is out of range.
 
     Warns:
-        UserWarning: if any run failed or was aborted, or if runs that failed
+        UserWarning: if any run failed, or if runs that failed
             before weren't repeated because of ``retry``. For a ``DiskStore``
             also if the Mesa version or the git commit of the model has changed,
             or if data of runs that succeeded is missing. Those runs are repeated.
 
     Notes:
         If a run crashes the process it runs in, for example because it needs too
-        much memory, all unfinished runs are recorded as aborted. Which run was
+        much memory, all unfinished runs fail with ``FailureOrigin.ABORTED``. Which run was
         the cause isn't known, so repeating them repeats that run as well. The
         runs are therefore done in a random order, so every time you resume, a
         different part of the others gets done. The order doesn't change the
@@ -508,11 +498,11 @@ def resume_scenarios(
     _warn_if_mpi_without_disk(executor, store)
 
     store.start_session(config)
-    for run_id, record in (store.failed() | store.aborted()).items():
+    for run_id, record in store.failed().items():
         if record.failure.origin in retry:
             store.mark_pending(run_id)
 
-    n_skipped = len(store.failed()) + len(store.aborted())
+    n_skipped = len(store.failed())
     pending = store.pending()
     todo = [
         scenario
@@ -567,14 +557,12 @@ def _run(
     executor: Executor | None,
     progress: bool,
     allowed: int | float,
-    is_own_store: bool = False,
 ) -> Store:
     """Run scenarios that are pending in the store, and record the results.
 
     Shared by ``run_scenarios`` and ``resume_scenarios``, which describe the
     arguments, the exception and the warning. ``allowed`` is the number of runs
-    that may fail, and ``is_own_store`` is whether ``run_scenarios`` made the store,
-    so the caller can't get to it if this raises.
+    that may fail.
     """
     writer = store.writer()
     failures: list[FailureInfo] = []
@@ -641,7 +629,7 @@ def _run(
             }
             # The store can also have pending runs of an earlier sweep
             for run_id in (store.pending().keys() & run_ids) - canceled:
-                store.mark_aborted(run_id, failure)
+                store.mark_failed(run_id, failure)
                 failures.append(failure)
         finally:
             # After an error or an interrupt, the executor would still do the runs
@@ -656,7 +644,7 @@ def _run(
             len(scenarios),
             len(store.pending().keys() & run_ids),
             failures[0],
-            results_lost=is_own_store,
+            store,
         )
 
     if failures:
@@ -665,7 +653,7 @@ def _run(
             f"{len(failures)} of {len(scenarios)} runs did not succeed. First error "
             f"({first.origin.value}): {first.exception_type}: "
             f"{first.message.rstrip().removesuffix('.')}. "
-            "See store.failed() and store.aborted() for details.",
+            "See store.failed() for details.",
             UserWarning,
             stacklevel=3,
         )

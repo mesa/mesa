@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from mesa.exceptions import MesaException
 
 if TYPE_CHECKING:
-    from mesa.experimental.scenarios.store import RunId
+    from mesa.experimental.scenarios.store import RunId, Store
     from mesa.scenarios import Scenario
 
 
@@ -57,7 +57,7 @@ class TooManyFailuresException(MesaException):
         n_scenarios: int,
         n_pending: int,
         first: FailureInfo,
-        results_lost: bool = False,
+        store: Store,
     ):
         """Initialize a too-many-failures exception.
 
@@ -66,26 +66,20 @@ class TooManyFailuresException(MesaException):
             n_scenarios: the number of scenarios in the sweep
             n_pending: the number of runs that were not started
             first: the diagnostics of the first run that failed
-            results_lost: whether run_scenarios made the store itself, so the caller
-                can't get to the results. The message then says how to keep them.
+            store: the store with the results until then
         """
-        message = (
+        super().__init__(
             f"{n_failed} of {n_scenarios} runs failed, which is more than "
             f"max_failures allows, and {n_pending} runs were not started. First "
             f"error (while {first.origin.value}): {first.exception_type}: "
-            f"{first.message}"
+            f"{first.message}\nThe results until then are in the store attribute of "
+            "this exception."
         )
-        if results_lost:
-            message += (
-                "\nThe results of this sweep are lost. To keep them next time, create "
-                "the store yourself and pass it in, for example with "
-                "store=InMemoryStore()."
-            )
-        super().__init__(message)
         self.n_failed = n_failed
         self.n_scenarios = n_scenarios
         self.n_pending = n_pending
         self.first = first
+        self.store = store
 
 
 class RunStageException(MesaException):
@@ -112,7 +106,6 @@ class ModelInstantiationException(RunStageException):
     def __init__(
         self,
         model_class: type,
-        model_args: list[Any],
         model_kwargs: dict[str, Any],
         scenario: Scenario,
     ):
@@ -120,21 +113,18 @@ class ModelInstantiationException(RunStageException):
 
         Args:
             model_class: the model class that failed to instantiate
-            model_args: the positional args passed to the model
             model_kwargs: the keyword args passed to the model
             scenario: the scenario being instantiated
         """
         msg = (
             f"Failed to instantiate {model_class.__name__}. "
-            f"Please check your model_args and model_kwargs.\n"
-            f" - Passed args: {model_args}\n"
+            f"Please check your model_kwargs.\n"
             f" - Passed kwargs: {model_kwargs}\n"
             f" - for scenario_id: {scenario.scenario_id}, "
             f"replication_id: {scenario.replication_id}"
         )
         super().__init__(msg)
         self.model_class = model_class
-        self.model_args = model_args
         self.model_kwargs = model_kwargs
         self.scenario = scenario
 
@@ -221,28 +211,7 @@ class ScenarioFailedException(MesaException):
         msg = f"Run {run_id} failed"
         if failure is not None:
             msg += (
-                f": {failure.exception_type} in {failure.origin.value}: "
-                f"{failure.message}"
-            )
-        super().__init__(msg)
-        self.run_id = run_id
-        self.failure = failure
-
-
-class ScenarioAbortedException(MesaException):
-    """Raised when an aborted run's output is requested."""
-
-    def __init__(self, run_id: RunId | None = None, failure: FailureInfo | None = None):
-        """Initialize a scenario-aborted exception.
-
-        Args:
-            run_id: the RunId of the aborted run
-            failure: structured failure diagnostics for the run, if available
-        """
-        msg = f"Run {run_id} aborted"
-        if failure is not None:
-            msg += (
-                f": {failure.exception_type} in {failure.origin.value}: "
+                f" ({failure.origin.value}): {failure.exception_type}: "
                 f"{failure.message}"
             )
         super().__init__(msg)

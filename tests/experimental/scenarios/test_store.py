@@ -6,7 +6,6 @@ import pytest
 
 from mesa.experimental.scenarios import (
     RunConfiguration,
-    ScenarioAbortedException,
     ScenarioFailedException,
     ScenarioNotFoundException,
     ScenarioNotReadyException,
@@ -62,21 +61,15 @@ def test_check_same_config_rejects_equal_values_of_another_type(stored, current)
 
 
 def test_store_retrieve_output_returns_copy(populated_store):
-    """Changing a retrieved dict, or a value in a DataFrame, doesn't change the store."""
+    """Changing a retrieved dict doesn't change the store."""
     store, scenarios = populated_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
-    writer = store.writer()
-    outcome = {"results": pa.table({"x": [1]})}
-    ref = writer.to_reference(run_id, outcome)
-    store.mark_succeeded(ref)
+    table = pa.table({"x": [1]})
+    store.mark_succeeded(store.writer().to_reference(run_id, {"results": table}))
 
-    output = store.retrieve_output(run_id)
-    output["results"].loc[0, "x"] = 999
-    output["extra"] = 2
+    store.retrieve_output(run_id)["extra"] = table
 
-    reloaded = store.retrieve_output(run_id)
-    assert list(reloaded.keys()) == ["results"]
-    assert reloaded["results"]["x"].tolist() == [1]
+    assert store.retrieve_output(run_id) == {"results": table}
 
 
 def test_store_retrieve_output_pending_raises(populated_store):
@@ -88,32 +81,16 @@ def test_store_retrieve_output_pending_raises(populated_store):
     assert exc_info.value.run_id == run_id
 
 
-@pytest.mark.parametrize(
-    ("mark", "origin", "status", "exception"),
-    [
-        (
-            "mark_failed",
-            FailureOrigin.EXTRACTING,
-            Status.FAILED,
-            ScenarioFailedException,
-        ),
-        (
-            "mark_aborted",
-            FailureOrigin.ABORTED,
-            Status.ABORTED,
-            ScenarioAbortedException,
-        ),
-    ],
-)
-def test_store_failure(populated_store, mark, origin, status, exception):
+@pytest.mark.parametrize("origin", [FailureOrigin.EXTRACTING, FailureOrigin.ABORTED])
+def test_store_failure(populated_store, origin):
     """Asking for the output of a run without a result raises its failure."""
     store, scenarios = populated_store
     run_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     failure = FailureInfo(origin, "KeyError", "missing key", "tb")
-    getattr(store, mark)(run_id, failure)
+    store.mark_failed(run_id, failure)
 
-    assert store.check_status(run_id) == status
-    with pytest.raises(exception) as exc_info:
+    assert store.check_status(run_id) == Status.FAILED
+    with pytest.raises(ScenarioFailedException) as exc_info:
         store.retrieve_output(run_id)
     assert exc_info.value.run_id == run_id
     assert exc_info.value.failure is failure
@@ -147,11 +124,6 @@ def test_store_status(populated_store):
     assert set(store.failed()) == {run_ids[1]}
     assert set(store.pending()) == {run_ids[2]}
 
-    aborted = FailureInfo(FailureOrigin.ABORTED, "E", "m", "")
-    store.mark_aborted(run_ids[2], aborted)
-    assert set(store.aborted()) == {run_ids[2]}
-    assert set(store.pending()) == set()
-
 
 # ============================================================
 # Exception constructors
@@ -173,17 +145,6 @@ def test_store_status(populated_store):
                 "run_id": RunId(4, 2),
                 "failure": FailureInfo(
                     FailureOrigin.RUNNING, "RuntimeError", "boom", "tb"
-                ),
-            },
-        ),
-        (ScenarioAbortedException, {}),
-        (ScenarioAbortedException, {"run_id": RunId(5, 0)}),
-        (
-            ScenarioAbortedException,
-            {
-                "run_id": RunId(6, 1),
-                "failure": FailureInfo(
-                    FailureOrigin.ABORTED, "BrokenProcessPool", "pool died", "tb"
                 ),
             },
         ),

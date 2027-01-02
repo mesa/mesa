@@ -74,7 +74,7 @@ def _scenarios(n=8):
 
 def _results(store):
     return {
-        run_id: store.retrieve_output(run_id)["out"]["total"].tolist()
+        run_id: store.retrieve_output(run_id)["out"]["total"].to_pylist()
         for run_id in store.succeeded()
     }
 
@@ -103,7 +103,7 @@ def test_resume_after_broken_executor(new_store, maybe_executor):
     store = make()
     with ProcessPoolExecutor(2) as broken:
         run_scenarios(_scenarios(), _config(kill={5}), store=store, executor=broken)
-    assert store.aborted()
+    assert store.failed()
 
     store = reload(store)
     assert resume_scenarios(_config(), store, executor=maybe_executor) is store
@@ -159,10 +159,7 @@ def test_retry_selects_failures(new_store, retry, repeated):
     store.write_scenarios(scenarios, _config())
     for scenario, origin in zip(scenarios, FailureOrigin, strict=True):
         run_id = RunId(scenario.scenario_id, scenario.replication_id)
-        mark = (
-            store.mark_aborted if origin is FailureOrigin.ABORTED else store.mark_failed
-        )
-        mark(run_id, FailureInfo(origin, "E", "m", ""))
+        store.mark_failed(run_id, FailureInfo(origin, "E", "m", ""))
     store = reload(store)
 
     kwargs = {} if retry is None else {"retry": retry}
@@ -355,8 +352,12 @@ def test_describe_survives_json():
     config = RunConfiguration(
         _DummyModel,
         until=np.int64(5),
-        model_args=[(1, 2), np.float64(0.5), math.nan, _DummyModel, object()],
-        model_kwargs={"n": np.int32(3), "flags": {1: True}, "array": np.zeros(2)},
+        model_kwargs={
+            "values": [(1, 2), np.float64(0.5), math.nan, _DummyModel, object()],
+            "n": np.int32(3),
+            "flags": {1: True},
+            "array": np.zeros(2),
+        },
     )
     config.extra = FailureOrigin.RUNNING
     config._cache = object()
@@ -367,14 +368,14 @@ def test_describe_survives_json():
     assert description == {
         "class": "RunConfiguration",
         "model_class": {"object": "_DummyModel"},
-        "model_args": [
-            [1, 2],
-            0.5,
-            "nan",
-            {"object": "_DummyModel"},
-            {"object": "object"},
-        ],
         "model_kwargs": {
+            "values": [
+                [1, 2],
+                0.5,
+                "nan",
+                {"object": "_DummyModel"},
+                {"object": "object"},
+            ],
             "n": 3,
             "flags": {"1": True},
             "array": {"object": "ndarray"},

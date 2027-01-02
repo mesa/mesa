@@ -83,7 +83,6 @@ from mesa.experimental.scenarios.disk_writer import (
     _validate_durability,
 )
 from mesa.experimental.scenarios.exceptions import (
-    ScenarioAbortedException,
     ScenarioDataMissingException,
     ScenarioFailedException,
     ScenarioNotFoundException,
@@ -470,10 +469,6 @@ class DiskStore:
         """Record that a run failed, with diagnostics."""
         self._record_status(run_id, Status.FAILED, failure)
 
-    def mark_aborted(self, run_id: RunId, failure: FailureInfo) -> None:
-        """Record that a run was aborted (e.g. the executor pool broke)."""
-        self._record_status(run_id, Status.ABORTED, failure)
-
     def _record_status(
         self,
         run_id: RunId,
@@ -577,7 +572,7 @@ class DiskStore:
         }
 
     def failed(self) -> dict[RunId, RunRecord]:
-        """Return all failed runs."""
+        """Return all failed runs. See ``Store.failed``."""
         return {rid: r for rid, r in self._records.items() if r.status == Status.FAILED}
 
     def pending(self) -> dict[RunId, RunRecord]:
@@ -586,18 +581,12 @@ class DiskStore:
             rid: r for rid, r in self._records.items() if r.status == Status.PENDING
         }
 
-    def aborted(self) -> dict[RunId, RunRecord]:
-        """Return all aborted runs."""
-        return {
-            rid: r for rid, r in self._records.items() if r.status == Status.ABORTED
-        }
-
     # -- read side -----------------------------------------------------------
 
-    def retrieve_output(self, run_id: RunId) -> dict[str, pd.DataFrame]:
+    def retrieve_output(self, run_id: RunId) -> dict[str, pa.Table]:
         """Return the output of one run, read from disk.
 
-        A pending run is not ready, a failed or aborted run raises with its
+        A pending run is not ready, a failed run raises with its
         diagnostics, and only the output of a run that succeeded is returned. It
         comes from the session that committed the run (the one named on its
         SUCCEEDED status line). Data of the run in any other session — from an
@@ -615,8 +604,6 @@ class DiskStore:
             raise ScenarioNotFoundException(run_id)
         if record.status == Status.FAILED:
             raise ScenarioFailedException(run_id, record.failure)
-        if record.status == Status.ABORTED:
-            raise ScenarioAbortedException(run_id, record.failure)
         if record.status != Status.SUCCEEDED:
             raise ScenarioNotReadyException(run_id)
 
@@ -626,7 +613,7 @@ class DiskStore:
         tables = self._read(
             {(run_id, name): location for name, location in locations.items()}
         )
-        return {name: tables[run_id, name].to_pandas() for name in locations}
+        return {name: tables[run_id, name] for name in locations}
 
     def to_arrow(
         self, name: str, parameters: str | Iterable[str] | None = None

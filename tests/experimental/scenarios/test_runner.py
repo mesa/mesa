@@ -341,26 +341,26 @@ def test_pending_runs_of_an_earlier_sweep_are_left_alone(breaks):
                 run_scenarios(
                     scenarios, config, store=store, progress=False, executor=executor
                 )
-            assert {run_id.scenario_id for run_id in store.aborted()} == {
-                *range(10, 14)
+            assert {run_id.scenario_id for run_id in store.failed()} == {
+                0,
+                *range(10, 14),
             }
 
     assert {run_id.scenario_id for run_id in store.pending()} >= {1, 2, 3}
 
 
-@pytest.mark.parametrize("store", [None, InMemoryStore()])
-def test_max_failures_says_how_to_keep_the_results(store):
-    """Without a store of your own, the message says that you need one."""
+def test_max_failures_keeps_the_results():
+    """The exception has the store, also if you didn't make one yourself."""
     with pytest.raises(TooManyFailuresException) as e:
         run_scenarios(
-            [Scenario(x=0, should_fail=True)],
+            [Scenario(x=i, should_fail=i == 1) for i in range(3)],
             _ConditionalConfig(_DummyModel, until=3),
-            store=store,
             progress=False,
             max_failures=0,
         )
 
-    assert ("store=InMemoryStore()" in str(e.value)) == (store is None)
+    store = e.value.store
+    assert store.status()["status"].to_list() == ["SUCCEEDED", "FAILED", "PENDING"]
 
 
 @pytest.mark.parametrize("max_failures", [None, 2, 0.5, 1.0])
@@ -540,7 +540,7 @@ def test_pool_that_breaks_while_submitting_aborts_the_runs():
             progress=False,
         )
 
-    assert len(store.aborted()) == 6
+    assert len(store.failed()) == 6
 
 
 def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
@@ -581,8 +581,8 @@ def test_max_failures_keeps_canceled_runs_pending_when_the_pool_breaks():
         )
 
     assert e.value.n_failed == 1
-    assert len(store.failed()) == 1
-    assert len(store.aborted()) == 1
+    origins = [record.failure.origin for record in store.failed().values()]
+    assert origins == [FailureOrigin.RUNNING, FailureOrigin.ABORTED]
     assert len(store.pending()) == e.value.n_pending == 4
 
 
@@ -599,7 +599,7 @@ def test_max_failures_does_not_count_aborted_runs():
             progress=False,
             max_failures=0,
         )
-    assert len(store.aborted()) == 4
+    assert len(store.failed()) == 4
 
 
 @pytest.mark.parametrize(
@@ -623,8 +623,8 @@ def test_run_scenarios_aborts_on_broken_pool():
     """A hard worker death aborts every unrun scenario and does not raise.
 
     Every _WorkerKillModel calls os._exit on run, so no run can complete: the
-    pool breaks on the first future and all four runs flip PENDING -> ABORTED.
-    Asserting the exact partition (4 aborted, 0 of everything else) distinguishes
+    pool breaks on the first future and all four runs flip PENDING -> FAILED.
+    Asserting the exact partition (4 failed, 0 of everything else) distinguishes
     correct bulk-marking from a partial-marking bug that == 4 catches but > 0
     would not.
     """
@@ -644,24 +644,23 @@ def test_run_scenarios_aborts_on_broken_pool():
         )
 
     # returns, does not raise
-    assert len(store.aborted()) == 4
+    assert len(store.failed()) == 4
     assert len(store.succeeded()) == 0
-    assert len(store.failed()) == 0
     assert len(store.pending()) == 0
 
-    for rec in store.aborted().values():
+    for rec in store.failed().values():
         assert rec.failure.origin is FailureOrigin.ABORTED
         assert rec.failure.exception_type == "BrokenProcessPool"
 
 
 def test_run_scenarios_partial_abort():
-    """Runs that finish before the pool breaks are SUCCEEDED; the rest become ABORTED.
+    """Runs that finish before the pool breaks are SUCCEEDED; the rest are aborted.
 
     With max_workers=1 the pool processes tasks in submission order. Scenario 0
     completes successfully before scenario 1 starts. Scenario 1 kills the worker,
     so its future surfaces as BrokenExecutor before _record can mark it — leaving
     scenarios 1, 2, and 3 all PENDING when the outer handler fires. All three
-    become ABORTED.
+    fail with FailureOrigin.ABORTED.
     """
     scenarios = [
         Scenario(x=0, should_kill=False),
@@ -681,13 +680,12 @@ def test_run_scenarios_partial_abort():
         )
 
     assert len(store.succeeded()) == 1
-    assert len(store.aborted()) == 3
-    assert len(store.failed()) == 0
+    assert len(store.failed()) == 3
     assert len(store.pending()) == 0
 
     succeeded_id = RunId(scenarios[0].scenario_id, scenarios[0].replication_id)
     assert succeeded_id in store.succeeded()
-    for rec in store.aborted().values():
+    for rec in store.failed().values():
         assert rec.failure.origin is FailureOrigin.ABORTED
 
 
@@ -718,7 +716,6 @@ def test_run_scenarios_handles_result_transport_error():
     assert len(store.failed()) == 2
     assert len(store.succeeded()) == 0
     assert len(store.pending()) == 0
-    assert len(store.aborted()) == 0
     for rec in store.failed().values():
         assert rec.failure.origin == FailureOrigin.WRITING
         assert rec.failure.exception_type == "RuntimeError"
@@ -784,10 +781,7 @@ def test_run_spawned_batches_keep_all_results(
             second, config, store=store, executor=maybe_executor, progress=False
         )
         for run_id, output in old_outputs.items():
-            for name, frame in output.items():
-                pd.testing.assert_frame_equal(
-                    frame, store.retrieve_output(run_id)[name]
-                )
+            assert store.retrieve_output(run_id) == output
     else:
         second = parent.spawn_replications(2)
         run_scenarios(
@@ -800,7 +794,7 @@ def test_run_spawned_batches_keep_all_results(
     expected = Scenario(rng=42, scenario_id=10).spawn_replications(4)
     for child in expected:
         output = store.retrieve_output(RunId(10, child.replication_id))
-        assert output["draws"]["draw"].tolist() == [child.rng.random()]
+        assert output["draws"]["draw"].to_pylist() == [child.rng.random()]
 
 
 class _DrawConfiguration(RunConfiguration):
@@ -822,7 +816,7 @@ def test_run_scenarios_twice_gives_the_same_draws(maybe_executor):
         )
         draws.append(
             [
-                store.retrieve_output(RunId(0, i))["draws"]["draw"].tolist()
+                store.retrieve_output(RunId(0, i))["draws"]["draw"].to_pylist()
                 for i in range(2)
             ]
         )

@@ -105,7 +105,7 @@ def test_types_that_do_not_fit_together(make_store, outputs, message):
         store.to_arrow("out")
     for i, table in enumerate(outputs):
         output = store.retrieve_output(RunId(i, -1))["out"]
-        assert output.equals(table.to_pandas())
+        assert output.equals(table)
 
 
 def test_column_that_some_runs_do_not_have(make_store):
