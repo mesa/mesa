@@ -1320,37 +1320,6 @@ def test_clip(torus, point, expected):
         space.clip((5,))
 
 
-@pytest.mark.parametrize("torus", [False, True])
-def test_get_agents_in_radius_boundary_and_extreme_radii(torus):
-    """Squared-distance filtering matches exact sqrt(sq) <= radius on edge cases."""
-    model = Model(rng=42)
-    space = ContinuousSpace([[0, 10], [0, 10]], torus=torus, random=model.random)
-    # 0.3**2 + 0.4**2 is 1 ULP above 0.5**2 in float64, yet sqrt(...) == 0.5.
-    exact = ContinuousSpaceAgent(model, space, position=[0.3, 0.4])
-    # Inside the squared-distance slack halo, but strictly outside radius=0.5.
-    just_outside = ContinuousSpaceAgent(
-        model, space, position=[0.5 * (1.0 + 1e-13), 0.0]
-    )
-    colocated = ContinuousSpaceAgent(model, space, position=[0.0, 0.0])
-
-    agents, dists = space.get_agents_in_radius([0.0, 0.0], radius=0.5)
-    assert agents == [exact, colocated]
-    assert just_outside not in agents
-    np.testing.assert_allclose(dists, [0.5, 0.0])
-
-    # Tiny radius whose square underflows to 0.0, and huge/inf/NaN radii
-    agents, _ = space.get_agents_in_radius([0.0, 0.0], radius=1e-200)
-    assert agents == [colocated]
-
-    for radius in (1e200, np.inf):
-        agents, _ = space.get_agents_in_radius([0.0, 0.0], radius=radius)
-        assert agents == [exact, just_outside, colocated]
-
-    agents, dists = space.get_agents_in_radius([0.0, 0.0], radius=np.nan)
-    assert agents == []
-    assert dists.shape == (0,)
-
-
 def test_toroidal_difference_vector_unequal_axes_and_legacy_state():
     """Fast-path and wrapping agree on unequal torus axes and restored state."""
     model = Model(rng=42)

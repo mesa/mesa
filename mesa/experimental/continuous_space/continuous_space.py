@@ -15,10 +15,8 @@ from scipy.spatial.distance import cdist
 
 from mesa.agent import Agent, AgentSet
 
-_FLOAT64 = np.dtype(float)
 _MIN_REDUCE = np.minimum.reduce
 _MAX_REDUCE = np.maximum.reduce
-_INF = math.inf
 
 if TYPE_CHECKING:
     from .continuous_space_agents import ContinuousSpaceAgent
@@ -409,53 +407,14 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
             particular, it is not guaranteed to be sorted by distance.
 
         """
-        if not _in_bounds:
-            point = np.asanyarray(point)
-            self._validate_point(point)
-
-        n = self._n_agents
-        if n == 0 or radius < 0:
-            if self.torus and not _in_bounds:
-                self._wrap_point(point)
-            return [], np.empty(0, dtype=float)
-
-        positions = self._agent_positions[:n]
-        if self.torus:
-            if not _in_bounds:
-                point = self._wrap_point(point)
-            delta = positions - point
-            np.abs(delta, out=delta)
-            np.minimum(delta, self.size - delta, out=delta)
-        else:
-            delta = positions - point
-
-        delta *= delta
-        sq_dists = delta[:, 0] + delta[:, 1] if self.ndims == 2 else delta.sum(axis=1)
-
-        radius_sq = 1.0 * radius * radius
-        if (radius_sq == _INF and radius != _INF) or (radius_sq == 0.0 and radius > 0):
-            distances = np.sqrt(sq_dists)
-            logical = distances <= radius
-            if exclude is not None and (index := self._index_of(exclude)) is not None:
-                logical[index] = False
-            indices = logical.nonzero()[0]
-            agents = self.active_agents
-            return [agents[i] for i in indices.tolist()], distances[indices]
-
-        # Compare squared distances with a tiny relative slack so rounding in
-        # sqrt(sq_dists) never misses points whose distance rounds down to radius,
-        # then verify exact distance <= radius on the few surviving candidates.
-        logical = sq_dists <= radius_sq * (1.0 + 1e-12)
+        agents, distances = self.calculate_distances(
+            point, _in_bounds=_in_bounds, _snapshot_agents=False
+        )
+        logical = distances <= radius
         if exclude is not None and (index := self._index_of(exclude)) is not None:
             logical[index] = False
         indices = logical.nonzero()[0]
-        distances = np.sqrt(sq_dists[indices])
-        if distances.size and _MAX_REDUCE(distances) > radius:
-            close = distances <= radius
-            indices = indices[close]
-            distances = distances[close]
-        agents = self.active_agents
-        return [agents[i] for i in indices.tolist()], distances
+        return [agents[i] for i in indices.tolist()], distances[indices]
 
     def get_pairs_in_radius(
         self, radius: float | int = 1
@@ -620,11 +579,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
 
         if self.torus:
             if not delta.size:
-                return (
-                    delta
-                    if delta.dtype == _FLOAT64
-                    else delta.astype(float, copy=False)
-                )
+                return delta.astype(float, copy=False)
 
             # Skip wrapping when every coordinate is strictly closer than half
             # the shortest side (the common case for local neighborhood queries).
@@ -633,11 +588,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 _MIN_REDUCE(delta, axis=None) > -min_half
                 and _MAX_REDUCE(delta, axis=None) < min_half
             ):
-                return (
-                    delta
-                    if delta.dtype == _FLOAT64
-                    else delta.astype(float, copy=False)
-                )
+                return delta.astype(float, copy=False)
 
             inverse_delta = delta - np.sign(delta) * self.size
 
@@ -646,9 +597,7 @@ class ContinuousSpace[A: ContinuousSpaceAgent]:
                 np.abs(delta) < np.abs(inverse_delta),
                 delta,
                 inverse_delta,
-            )
-            if delta.dtype != _FLOAT64:
-                delta = delta.astype(float, copy=False)
+            ).astype(float, copy=False)
 
         return delta
 
