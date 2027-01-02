@@ -471,6 +471,8 @@ class Model[A: Agent, S: Scenario](HasEmitters):
         Each agent is only in the set of its own class, and not in those of its base
         classes. If ``Cub`` is a subclass of ``Wolf``, ``model.agents_by_type[Wolf]``
         has no cubs. Use ``model.agents.select(agent_type=Wolf)`` to include them.
+        A class only has a key once an agent of exactly that class was added, so with
+        only cubs, ``model.agents_by_type[Wolf]`` raises a KeyError.
 
         Returns:
             dict[type[A], _HardKeyAgentSet[A]]: Dictionary mapping agent types to their AgentSets.
