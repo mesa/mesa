@@ -248,6 +248,9 @@ class Action:
 
         It rises while the action is active, and keeps its value when the
         action stops. Only the action itself should set it.
+
+        Just before the action completes, rounding can leave it slightly
+        below or above 1.0. Use ``state`` to check if an action is done.
         """
         return self._progress
 
