@@ -90,6 +90,8 @@ Mesa follows semantic versioning. To replace a stable feature:
 
 For `mesa.experimental`, steps 1–3 can happen together and removal can happen in any release. Still mention the change in the release notes.
 
+**Pre-releases of a major version.** Alphas can change anything. From the first beta on, we avoid breaking changes to the stable API, unless there's a good reason, such as a serious problem that we can't fix later without breaking it. From the first release candidate on, we only fix bugs.
+
 Migration guide entries go at the top (newest first), with a clear heading, what changed and why, before/after code, and a link to the PR.
 
 ### Transitional features
