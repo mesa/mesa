@@ -1,12 +1,22 @@
 """Utils shared by the visualization components."""
 
+from __future__ import annotations
+
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import Enum
+from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import solara
 from matplotlib.colors import to_hex
+
+from mesa.experimental.data_collection import ModelState, Recorder
+from mesa.time import Schedule
+
+if TYPE_CHECKING:
+    from mesa.model import Model
 
 # Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
 _POINTS_TO_PIXELS = 100 / 72
@@ -191,18 +201,60 @@ def split_measures(measures, secondary_y) -> tuple[list, list]:
     return left, [m for m in measures if m in chosen]
 
 
-def missing_measure_message(measure, columns) -> str:
-    """Describe a measure that the collector never created.
+def get_plot_data(
+    model: Model,
+    state: str,
+    measure: str | Iterable[str] | None = None,
+    schedule: Schedule | None = None,
+) -> tuple[pd.DataFrame, str | Iterable[str]]:
+    """Return the recorded history of a state of the model, and what to plot of it.
+
+    The first call starts a recorder, which is kept on the model. So the history also has
+    the values from while the plot was on a page that wasn't open, and all plots of the
+    same state and schedule share it.
 
     Args:
-        measure: The measure the plot was asked for.
-        columns: The columns of the collected dataframe.
+        model: The model to plot.
+        state: The name of a state that was made with ``model.states.track_model``.
+        measure: The names of one or more fields of the state. Without it, all of them.
+        schedule: When to record the state. Without it, every time unit.
 
-    Returns:
-        str: A message naming the measure and the measures that do exist.
+    Raises:
+        ValueError: If the model doesn't have the state, the state doesn't have a field,
+            or a field can't be plotted as numbers.
     """
-    available = ", ".join(sorted(str(column) for column in columns)) or "none"
-    return (
-        f"Measure {measure!r} is not in the collected data. "
-        f"Collected measures: {available}."
-    )
+    found = model.states.get(state) if isinstance(state, str) else None
+    if not isinstance(found, ModelState):
+        raise ValueError(
+            f"The model has no state {state!r} to plot.\n"
+            "A plot shows a state of the model, and doesn't read a DataCollector.\n"
+            "Add one to the model, with the names of its attributes or properties:\n"
+            'self.states.track_model("population", fields=["n_wolves", "n_sheep"])'
+        )
+    if measure is None:
+        measure = found.columns if len(found.columns) > 1 else found.columns[0]
+    names = [measure] if isinstance(measure, str) else list(dict.fromkeys(measure))
+    for name in names:
+        if name not in found.columns:
+            raise ValueError(
+                f"The state {state!r} has no field {name!r}, only "
+                f"{', '.join(found.columns)}."
+            )
+
+    plots = vars(model).setdefault("_plot_data", {})
+    if schedule is None:
+        schedule = Schedule()
+    key = (state, schedule)
+    if key not in plots:
+        plots[key] = Recorder(model).record(found, name="plot", schedule=schedule)
+
+    history = plots[key].to_pandas().set_index("time")
+    for name in names:
+        try:
+            history[name] = history[name].astype(float)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"The field {name!r} of the state {state!r} can't be plotted, because "
+                "it doesn't hold numbers. Give the plot the fields to show with measure."
+            ) from error
+    return history[names], measure

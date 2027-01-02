@@ -2,36 +2,43 @@
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 
 import matplotlib.pyplot as plt
 import solara
 from matplotlib.figure import Figure
 
-from mesa.visualization.utils import (
-    missing_measure_message,
-    split_measures,
-    update_counter,
-)
+from mesa.time import Schedule
+from mesa.visualization.utils import get_plot_data, split_measures, update_counter
 
 
 def make_mpl_plot_component(
-    measure: str | dict[str, str] | list[str] | tuple[str],
+    state: str,
+    measure: str | dict[str, str] | list[str] | tuple[str] | None = None,
     post_process: Callable | None = None,
     page: int = 0,
     save_format="png",
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
-    """Create a plotting function for a specified measure.
+    """Create a plotting function for a state of the model.
 
     Args:
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        state: Name of the state to plot, which the model adds with
+            ``self.states.track_model``.
+        measure: Field(s) of the state to plot. A dict gives each of them a color.
+            Without it, all fields are plotted.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         page: Page number where the plot should be displayed.
         save_format: save format of figure in solara backend
         grid: Bool to draw grid or not.
         secondary_y: Measure(s) to draw on their own y-axis on the right.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotMatplotlib component and a page number.
@@ -40,36 +47,50 @@ def make_mpl_plot_component(
     def MakePlotMatplotlib(model):
         return PlotMatplotlib(
             model,
+            state,
             measure,
             post_process=post_process,
             save_format=save_format,
             grid=grid,
             secondary_y=secondary_y,
+            schedule=schedule,
         )
 
+    MakePlotMatplotlib.connect = functools.partial(
+        get_plot_data, state=state, measure=measure, schedule=schedule
+    )
     return (MakePlotMatplotlib, page)
 
 
 @solara.component
 def PlotMatplotlib(
     model,
-    measure,
+    state,
+    measure=None,
     dependencies: list[any] | None = None,
     post_process: Callable | None = None,
     save_format="png",
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
-    """Create a Matplotlib-based plot for a measure or measures.
+    """Create a Matplotlib-based plot for a state of the model.
 
     Args:
         model (mesa.Model): The model instance.
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        state: Name of the state to plot, which the model adds with
+            ``self.states.track_model``.
+        measure: Field(s) of the state to plot. A dict gives each of them a color.
+            Without it, all fields are plotted.
         dependencies (list[any] | None): Optional dependencies for the plot.
         post_process: a user-specified callable to do post-processing called with the Axes instance.
         save_format: format used for saving the figure.
         grid: Bool to draw grid or not.
         secondary_y: Measure(s) to draw on their own y-axis on the right.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
 
     Returns:
         solara.FigureMatplotlib: A component for rendering the plot.
@@ -77,20 +98,9 @@ def PlotMatplotlib(
     update_counter.get()
     fig = Figure()
     ax = fig.subplots()
-    df = model.datacollector.get_model_vars_dataframe()
-    # A measure that the collector never created is an error, not something to
-    # plot around: a typo in a measure name has to fail loudly.
-    if isinstance(measure, str):
-        measures = [measure]
-    elif isinstance(measure, dict | list | tuple):
-        measures = list(measure)
-    else:
-        measures = []
-    for m in measures:
-        if m not in df.columns:
-            raise KeyError(missing_measure_message(m, df.columns))
-
+    df, measure = get_plot_data(model, state, measure, schedule)
     marker = "o" if len(df) == 1 else None
+    measures = [measure] if isinstance(measure, str) else list(measure)
     left, right = split_measures(measures, secondary_y)
     axes = dict.fromkeys(left, ax) | dict.fromkeys(right, ax.twinx() if right else ax)
 
@@ -124,7 +134,7 @@ def PlotMatplotlib(
     elif isinstance(measure, dict | list | tuple):
         ax.legend(loc="best")
 
-    ax.set_xlabel("Step")
+    ax.set_xlabel("Time")
     # Set integer x axis, also before the first step, when only 0 fits
     ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True, min_n_ticks=1))
     ax.grid(grid)

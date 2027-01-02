@@ -78,9 +78,9 @@ page = SolaraViz(
     create_model,
     create_renderer,
     components=[
-        make_plot_component("Price Spread"),
-        make_plot_component("#Traders", page=1),
-        make_plot_component("Price", page=1),
+        make_plot_component("market", "price_spread"),
+        make_plot_component("market", "n_traders", page=1),
+        make_plot_component("market", "price", page=1),
     ],
     model_params=model_params,
     name="Sugarscape {G1, M, T}",

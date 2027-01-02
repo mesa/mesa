@@ -1,5 +1,6 @@
 """Altair based solara components for plotting model measures."""
 
+import functools
 import math
 import warnings
 from collections.abc import Callable
@@ -10,36 +11,46 @@ import pandas as pd
 import solara
 from matplotlib import rcParams
 
+from mesa.time import Schedule
 from mesa.visualization.utils import (
     _PLOT_SIZE_STEP,
     _ChartFit,
     _fit_plot_size,
     check_altair_row_limit,
     convert_to_vega_color,
-    missing_measure_message,
+    get_plot_data,
     split_measures,
     update_counter,
 )
 
 
 def make_altair_plot_component(
-    measure: str | dict[str, str] | list[str] | tuple[str],
+    state: str,
+    measure: str | dict[str, str] | list[str] | tuple[str] | None = None,
     post_process: Callable | None = None,
     page: int = 0,
     grid=False,
     save_format=None,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
-    """Create a plotting function for a specified measure.
+    """Create a plotting function for a state of the model.
 
     Args:
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
+        state: Name of the state to plot, which the model adds with
+            ``self.states.track_model``.
+        measure: Field(s) of the state to plot. A dict gives each of them a color.
+            Without it, all fields are plotted.
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
         page: Page number where the plot should be displayed.
         grid: Bool to draw grid or not.
         save_format: Unused with the Altair backend, it only applies with Matplotlib.
         secondary_y: Measure(s) to draw on their own y-axis on the right.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
 
     Returns:
         (function, page): A tuple of a function that creates a PlotAltair component and a page number.
@@ -64,34 +75,47 @@ def make_altair_plot_component(
     def MakePlotAltair(model):
         return PlotAltair(
             model,
+            state,
             measure,
             post_process=post_process,
             grid=grid,
             secondary_y=secondary_y,
+            schedule=schedule,
         )
 
+    MakePlotAltair.connect = functools.partial(
+        get_plot_data, state=state, measure=measure, schedule=schedule
+    )
     return (MakePlotAltair, page)
 
 
 @solara.component
 def PlotAltair(
     model,
-    measure,
+    state,
+    measure=None,
     post_process: Callable | None = None,
     grid=False,
     secondary_y: str | list[str] | tuple[str] = (),
+    schedule: Schedule | None = None,
 ):
-    """Create an Altair-based plot for a measure or measures.
+    """Create an Altair-based plot for a state of the model.
 
     Args:
         model (mesa.Model): The model instance.
-        measure (str | dict[str, str] | list[str] | tuple[str]): Measure(s) to plot.
-            If a dict is given, keys are measure names and values are colors.
+        state: Name of the state to plot, which the model adds with
+            ``self.states.track_model``.
+        measure: Field(s) of the state to plot. A dict gives each of them a color.
+            Without it, all fields are plotted.
         post_process: Optional callable that receives an Altair chart.
             The callable must return the resulting chart.
         grid: Bool to draw grid or not.
         secondary_y: Measure(s) to draw on their own y-axis on the right. The chart
             then has a layer for each axis.
+        schedule: When the plot records the state, such as ``Schedule(interval=10)``.
+            Without it, every time unit.
+            If the run stops between two of these times, the plot doesn't have its
+            final state.
 
     Returns:
         solara.FigureAltair: A component for rendering the plot.
@@ -106,7 +130,7 @@ def PlotAltair(
         app, before launching ``SolaraViz``.
     """
     update_counter.get()
-    df = model.datacollector.get_model_vars_dataframe()
+    df, measure = get_plot_data(model, state, measure, schedule)
 
     # As in Matplotlib, only a single measure gives the y-axis a title
     y_title = None
@@ -116,16 +140,10 @@ def PlotAltair(
     else:
         measures_to_plot = list(dict.fromkeys(measure))
 
-    # A measure that the collector never created is an error, not something to
-    # plot around: a typo in a measure name has to fail loudly.
-    for m in measures_to_plot:
-        if m not in df.columns:
-            raise KeyError(missing_measure_message(m, df.columns))
-
     values = df[measures_to_plot]
     df_long = pd.DataFrame(
         {
-            "Step": np.tile(values.index, len(measures_to_plot)),
+            "Time": np.tile(values.index, len(measures_to_plot)),
             "Measure": np.repeat(measures_to_plot, len(values)),
             "Value": values.to_numpy().ravel(order="F"),
         }
@@ -136,18 +154,18 @@ def PlotAltair(
         .mark_line(point=len(df) == 1)
         .encode(
             x=alt.X(
-                "Step:Q",
+                "Time:Q",
                 axis=alt.Axis(
                     tickMinStep=1,
                     format="d",
                     # Vega-Lite 5 can still place half-step ticks, leave them blank
                     labelExpr="datum.value % 1 === 0 ? datum.label : ''",
-                    title="Step",
+                    title="Time",
                     grid=grid,
                 ),
             ),
             y=alt.Y("Value:Q", axis=alt.Axis(title=y_title, grid=grid)),
-            tooltip=["Step", "Measure", "Value"],
+            tooltip=["Time:Q", "Measure:N", "Value:Q"],
         )
     )
 

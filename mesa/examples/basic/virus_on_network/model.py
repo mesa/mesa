@@ -51,6 +51,10 @@ class VirusScenario(Scenario):
 class VirusOnNetwork(Model):
     """A virus model with some number of agents."""
 
+    infected = property(number_infected)
+    susceptible = property(number_susceptible)
+    resistant = property(number_resistant)
+
     def __init__(self, scenario: VirusScenario = VirusScenario):
         """Create a new Virus on a Network model.
 
@@ -65,6 +69,9 @@ class VirusOnNetwork(Model):
 
         self.initial_outbreak_size = min(self.scenario.initial_outbreak_size, num_nodes)
 
+        self.states.track_model(
+            "infection", fields=["infected", "susceptible", "resistant"]
+        )
         self.datacollector = mesa.DataCollector(
             {
                 "Infected": number_infected,
