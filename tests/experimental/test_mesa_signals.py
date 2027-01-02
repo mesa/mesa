@@ -815,6 +815,47 @@ def test_undeclared_signal_cannot_be_observed():
 
 
 @pytest.mark.parametrize(
+    ("name", "signal_type"), [("other", "changed"), ("value", "other")]
+)
+def test_undeclared_signal_cannot_be_sent_or_unobserved(name, signal_type):
+    """An unknown name or signal type raises an error, also during a batch."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    sender = Sender()
+    with pytest.raises(ValueError, match="doesn't declare"):
+        sender.notify(name, signal_type)
+    with sender.batch(), pytest.raises(ValueError, match="doesn't declare"):
+        sender.notify(name, signal_type)
+    with pytest.raises(ValueError):
+        sender.unobserve(name, signal_type, Mock())
+
+    sender.unobserve("value", "changed", Mock())  # not subscribed is fine
+
+
+def test_observable_needs_has_emitters():
+    """Only the class of the object has to be a HasEmitters, not a mixin."""
+
+    class Energy:
+        energy = Observable()
+
+    class Cow(Energy, HasEmitters):
+        pass
+
+    with pytest.raises(TypeError, match=r"Energy.*HasEmitters"):
+        Energy().energy = 1
+
+    cow = Cow()
+    cow.energy = 1
+    assert cow.energy == 1
+
+    # Without super().__init__(), the error isn't about the class
+    with pytest.raises(AttributeError, match="_mesa_subscribers"):
+        Cow.__new__(Cow).energy = 1
+
+
+@pytest.mark.parametrize(
     "signals",
     [
         ModelSignals.TIME_ADVANCING,
