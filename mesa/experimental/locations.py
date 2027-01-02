@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from mesa.discrete_space import Grid, HexGrid, Network, VoronoiGrid
+from mesa.discrete_space import Grid, HexGrid, Network
 from mesa.discrete_space.cell_agent import HasCell
 
 if TYPE_CHECKING:
@@ -246,35 +246,20 @@ def _commit(agent: Agent, targets) -> None:
         state[location._key] = cell
 
 
-# The kinds of primary and follower space that are known to line up
-_SUPPORTED = frozenset(
-    {("point", "grid"), ("point", "hex"), ("point", "voronoi"), ("grid", "grid")}
-)
-
-
-def _kind(space) -> str:
-    """Return the kind of a discrete space, as used in ``_SUPPORTED``."""
-    if isinstance(space, Network):
-        return "network"
-    if isinstance(space, HexGrid):
-        return "hex"
-    if isinstance(space, Grid):
-        return "grid"
-    if isinstance(space, VoronoiGrid):
-        return "voronoi"
-    return type(space).__name__
+def _is_grid(space) -> bool:
+    """Whether a space places its cells by ``cell_size`` and ``origin``."""
+    return isinstance(space, Grid) and not isinstance(space, HexGrid)
 
 
 def _bounds(space) -> list[tuple[float, float]] | None:
     """Return the lower and upper bound of a space along each axis, if it has them.
 
-    None for spaces that don't place cells by ``cell_size`` and ``origin``, such
-    as a HexGrid. Plain floats, since this runs whenever an agent first joins and
-    numpy is many times slower for a handful of values.
+    A space that isn't a grid has them if its ``dimensions`` is an array with a
+    lower and upper bound per axis, as in ContinuousSpace. Plain floats, since this
+    runs whenever an agent first joins and numpy is many times slower for a handful
+    of values.
     """
-    if isinstance(space, Grid):
-        if isinstance(space, HexGrid):
-            return None
+    if _is_grid(space):
         origin, cell_size = space._mapping
         return [
             (o, o + n * s)
@@ -309,11 +294,11 @@ class CellLocation(_Location):
             or ``Base.name`` for one declared on a base class. The agent's cell is
             then always the cell of ``space`` at that location, and assigning a
             cell moves the other location to its center, or raises
-            ``ValueError`` if that center leads to another cell. Grid, hex and
-            Voronoi cells can follow a point, and a grid cell a grid cell no
-            larger than itself. A Network can't take part (``TypeError``), other
-            pairs warn, and spaces that wrap in different places raise
-            ``ValueError`` on the first move.
+            ``ValueError`` if that center leads to another cell. Cells of any
+            space can follow a point, and a grid cell a grid cell no larger than
+            itself. A Network can't take part (``TypeError``), other pairs warn, and
+            spaces that wrap in different places raise ``ValueError`` on the first
+            move. So do spaces with a different ``crs``.
         outside: what happens when the followed location moves to a point where
             ``space`` has no cell. ``"raise"`` refuses the move. ``"leave"`` takes
             the agent out of ``space``, so this location is None until the agent
@@ -444,29 +429,34 @@ class CellLocation(_Location):
     def _check_alignment(self, agent: Agent) -> None:
         """Check once per agent, before it first gets a cell here, that the spaces fit.
 
-        A Network has no shared coordinates, so it raises. Pairs of spaces not in
-        ``_SUPPORTED`` warn, since nothing below checks them. The rest would give
-        wrong cells without raising by themselves: a follower finer than its
-        primary cell can only reach the cells at the centers of the primary's
-        cells, a torus grid that doesn't match its primary's space wraps points
-        into cells on the other side, and a torus primary wraps a cell outside it
-        back into its space. Partial grids in a bounded space fail loudly on their
-        own and stay allowed.
+        A Network has no shared coordinates, so it raises. Any other space can find
+        the cell at a point, so it can follow one. Cells that follow cells only line
+        up in grids, so other pairs warn. The rest would give wrong cells without
+        raising by themselves: a follower finer than its primary cell can only reach
+        the cells at the centers of the primary's cells, a torus grid that doesn't
+        match its primary's space wraps points into cells on the other side, and a
+        torus primary wraps a cell outside it back into its space. Partial grids in a
+        bounded space fail loudly on their own and stay allowed.
         """
         primary = self._primary(agent)
         space = self._space(agent)
         outer = primary._space(agent)
-        pair = (
-            "point" if isinstance(primary, ContinuousLocation) else _kind(outer),
-            _kind(space),
-        )
-        if "network" in pair:
+        if isinstance(space, Network) or isinstance(outer, Network):
             raise TypeError(
                 f"{type(agent).__name__}.{self.name} follows {primary.name}, but a "
                 "Network can't follow or be followed: a point is not on a node, and "
                 "a node's position is only where it is drawn."
             )
-        if pair not in _SUPPORTED:
+        if None not in (space.crs, outer.crs) and space.crs != outer.crs:
+            raise ValueError(
+                f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
+                f"model.{self.space_name} and model.{primary.space_name} have a "
+                f"different coordinate reference system (crs): {space.crs} and "
+                f"{outer.crs}. Reproject the data of one of them when you load it, or "
+                "write the crs in the same way if they are the same."
+            )
+        both_grids = _is_grid(space) and _is_grid(outer)
+        if not (both_grids or isinstance(primary, ContinuousLocation)):
             warnings.warn(
                 f"{type(agent).__name__}.{self.name}: a {type(space).__name__} "
                 f"following a {type(outer).__name__} isn't a supported combination, "
@@ -475,14 +465,15 @@ class CellLocation(_Location):
                 skip_file_prefixes=(__file__,),
             )
             return
-        if pair[1] == "hex" and getattr(space, "torus", False):
+        torus = getattr(space, "torus", False)
+        if torus and _bounds(space) is None:
             raise ValueError(
                 f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
-                f"model.{self.space_name} is a torus HexGrid. A HexGrid has no cell "
-                "size or origin to check where it wraps, so it can only follow when "
-                "it isn't a torus."
+                f"model.{self.space_name} is a torus {type(space).__name__}. It has no "
+                "known bounds to check where it wraps, so it can only follow when it "
+                "isn't a torus."
             )
-        if pair == ("grid", "grid") and any(
+        if both_grids and any(
             size < outer_size * (1 - 1e-9)
             for size, outer_size in zip(
                 space._mapping[1], outer._mapping[1], strict=True
@@ -494,7 +485,6 @@ class CellLocation(_Location):
                 f"{self.space_name}. The primary must be the most detailed "
                 "location: let the finer grid be followed instead."
             )
-        torus = getattr(space, "torus", False)
         outer_torus = getattr(outer, "torus", False)
         if not (torus or outer_torus or self.outside == "leave"):
             return
@@ -514,8 +504,7 @@ class CellLocation(_Location):
             )
         if not (torus or outer_torus):
             return
-        # bounds is not None, so space is a grid with a cell size
-        tolerance = 1e-9 * min(space._mapping[1])
+        tolerance = 1e-9 * min(high - low for low, high in bounds)
         where = (
             f"{type(agent).__name__}.{self.name} follows {primary.name}, but "
             f"model.{self.space_name}"

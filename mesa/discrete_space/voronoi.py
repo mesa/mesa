@@ -15,6 +15,7 @@ divisions, like territories, service areas, or natural regions.
 from collections.abc import Callable, Sequence
 from itertools import pairwise
 from random import Random
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -99,6 +100,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
         random: Random | None = None,
         cell_klass: type[VoronoiCell] = VoronoiCell,
         bounds: ArrayLike | None = None,
+        crs: Any = None,
     ) -> None:
         """A Voronoi Tessellation Grid.
 
@@ -117,6 +119,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
                 subclass of it
             bounds: ``[[x_min, x_max], [y_min, y_max]]``, the area the cell polygons
                 are clipped to. Defaults to the bounding box of the centroids.
+            crs: the coordinate reference system, see DiscreteSpace
 
         Raises:
             ValueError: if the centroids are not distinct (x, y) points, or if
@@ -133,7 +136,7 @@ class VoronoiGrid(DiscreteSpace[VoronoiCell]):
             numeric_capacity = capacity
 
         super().__init__(
-            capacity=numeric_capacity, random=random, cell_klass=cell_klass
+            capacity=numeric_capacity, random=random, cell_klass=cell_klass, crs=crs
         )
         try:
             # A copy, so making it read-only below doesn't freeze the caller's array

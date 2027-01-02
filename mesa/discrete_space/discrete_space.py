@@ -45,6 +45,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         empties (CellCollection) : collection of all cells that are empty
         property_layers (dict[str, np.ndarray]): the property layers of the discrete space, by name. The value
             of a cell is at ``array[cell.layer_index]``.
+        crs (Any): The coordinate reference system, or None
 
     Notes:
         A `UserWarning` is issued if `random=None`. You can resolve this warning by explicitly
@@ -74,6 +75,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
         capacity: int | np.integer | None = None,
         cell_klass: type[T] = Cell,
         random: Random | None = None,
+        crs: Any = None,
     ):
         """Instantiate a DiscreteSpace.
 
@@ -82,6 +84,10 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
                 integer, or None for no limit
             cell_klass: the class for all cells
             random: random number generator
+            crs: the coordinate reference system, or None. Any object that can be
+                compared, such as ``"EPSG:28992"`` or a pyproj CRS. Mesa only checks
+                that a location and the one it follows have the same one, if both
+                spaces have one. So set it on the followed space too.
 
         Raises:
             TypeError: if capacity is not an integer or None, or if cell_klass is
@@ -105,6 +111,7 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
             )
             random = Random()
         self.random = random
+        self.crs = crs
         self.cell_klass = self._create_cell_class(cell_klass)
         self.property_layers: dict[str, np.ndarray] = {}
         self._read_only_layers: set[str] = set()
@@ -120,7 +127,14 @@ class DiscreteSpace[T: Cell](PropertyLayersMixin, ABC):
 
     @abstractmethod
     def find_nearest_cell(self, position: np.ndarray) -> T:
-        """Find the cell at or nearest to the given position."""
+        """Find the cell at or nearest to the given position.
+
+        Locations take a ValueError to mean that there is no cell, so an agent can
+        leave the space because of it. Don't raise it for anything else.
+
+        Raises:
+            ValueError: if the space has no cell for the position
+        """
 
     @property
     def _layer_shape(self) -> tuple[int, ...]:
