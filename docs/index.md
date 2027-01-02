@@ -37,7 +37,9 @@ Then open an example model in your browser:
 solara run mesa.examples.advanced.wolf_sheep.app
 ```
 
-Mesa requires Python 3.13 or newer. To install only the core, use `pip install -U mesa`. You can also add only `[viz]` or only `[network]`.
+Mesa requires Python 3.13 or newer. We recommend the latest Python version: it's usually the fastest, has the clearest error messages, and will be supported by new Mesa releases the longest.
+
+To install only the core, use `pip install -U mesa`. You can also add only `[viz]` or only `[network]`.
 
 To try the latest pre-release, use:
 
