@@ -60,7 +60,7 @@ class BoltzmannWealth(Model):
         )
 
         # Set up data collection
-        self.states.track_model("inequality", "gini")
+        self.states.track_model("inequality", fields="gini")
         self.datacollector = DataCollector(
             model_reporters={"Gini": "gini"},
             agent_reporters={"Wealth": "wealth"},

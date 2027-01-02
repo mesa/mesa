@@ -213,7 +213,7 @@ make_plot_component("Wolves")
 class MyModel(Model):
     def __init__(self):
         super().__init__()
-        self.states.track_model("population", ["n_wolves", "n_sheep"])
+        self.states.track_model("population", fields=["n_wolves", "n_sheep"])
 
     @property
     def n_wolves(self):

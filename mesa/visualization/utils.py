@@ -236,7 +236,7 @@ def get_plot_data(
             f"The model has no state {state!r} to plot.\n"
             "A plot shows a state of the model, and doesn't read a DataCollector.\n"
             "Add one to the model, with the names of its attributes or properties:\n"
-            'self.states.track_model("population", ["n_wolves", "n_sheep"])'
+            'self.states.track_model("population", fields=["n_wolves", "n_sheep"])'
         )
     if measure is None:
         measure = found.columns if len(found.columns) > 1 else found.columns[0]

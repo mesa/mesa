@@ -50,7 +50,7 @@ class Schelling(Model):
         self.happy = 0
 
         # Set up data collection
-        self.states.track_model("segregation", ["pct_similar", "pct_happy"])
+        self.states.track_model("segregation", fields=["pct_similar", "pct_happy"])
         self.datacollector = DataCollector(
             model_reporters={
                 "happy": "happy",

@@ -161,7 +161,7 @@ def test_altair_plot_attribute_names(attribute, measure, mocker):
     values = {"Balance": [37, 51], attribute: [108, 103]}
     for name, (first, _) in values.items():
         setattr(model, name, first)
-    model.states.track_model("money", list(values))
+    model.states.track_model("money", fields=list(values))
     record_model_states(model)
     model.run_for(1)
     for name, (_, second) in values.items():
@@ -192,7 +192,7 @@ def test_altair_plot_labels_times_as_whole_numbers(mocker):
     """The Time axis asks for whole-number labels in a way Vega-Lite 5 keeps."""
     model = mesa.Model(rng=1)
     model.Balance = 37
-    model.states.track_model("money", "Balance")
+    model.states.track_model("money", fields="Balance")
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -215,7 +215,7 @@ def test_altair_plot_converts_matplotlib_colors(color, expected, mocker):
     """Matplotlib colors reach Vega as hex, with their alpha kept."""
     model = mesa.Model(rng=1)
     model.Balance = 37
-    model.states.track_model("money", "Balance")
+    model.states.track_model("money", fields="Balance")
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -236,7 +236,7 @@ def test_altair_plot_titles_y_axis_like_matplotlib(measure, title, mocker):
     """As in Matplotlib, only a single measure titles the y-axis."""
     model = mesa.Model(rng=1)
     model.Balance, model.Debt = 37, 5
-    model.states.track_model("money", ["Balance", "Debt"])
+    model.states.track_model("money", fields=["Balance", "Debt"])
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -260,7 +260,7 @@ def test_altair_plot_uses_matplotlib_color_cycle(measure, colors, mocker):
     """Measures get Matplotlib's colors in the order given, and one measure no legend."""
     model = mesa.Model(rng=1)
     model.Balance, model.Debt, model.Income = 37, 5, 12
-    model.states.track_model("money", ["Balance", "Debt", "Income"])
+    model.states.track_model("money", fields=["Balance", "Debt", "Income"])
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -282,7 +282,7 @@ def test_altair_plot_without_cycle_colors(measure, count, mocker, monkeypatch):
     """Use Matplotlib's line color when the cycle only sets linestyles."""
     model = mesa.Model(rng=1)
     model.Balance, model.Debt = 37, 5
-    model.states.track_model("money", ["Balance", "Debt"])
+    model.states.track_model("money", fields=["Balance", "Debt"])
 
     post_process = mocker.Mock(side_effect=lambda chart: chart)
     plot, _ = make_plot_component(
@@ -307,7 +307,7 @@ def test_plot_component_rejects_none_dict_color(plot_component):
     """Dict measures with a None color raise ValueError in both backends."""
     model = mesa.Model(rng=1)
     model.Balance, model.Debt = 37, 5
-    model.states.track_model("money", ["Balance", "Debt"])
+    model.states.track_model("money", fields=["Balance", "Debt"])
 
     with pytest.raises(ValueError, match="Color for measure 'Balance' cannot be None"):
         plot_component.f(model, "money", {"Debt": "red", "Balance": None})
@@ -1261,7 +1261,7 @@ def test_plot_component_draws_grid_in_both_backends(backend, mocker):
     """grid=True draws grid lines with either backend."""
     model = mesa.Model(rng=1)
     model.Balance = 37
-    model.states.track_model("money", "Balance")
+    model.states.track_model("money", fields="Balance")
 
     post_process = mocker.Mock(side_effect=lambda canvas: canvas)
     plot, _ = make_plot_component(
@@ -1286,7 +1286,7 @@ def test_matplotlib_plot_grid_overrides_style_before_post_process(restore_grid):
     """grid=False hides style gridlines, but post_process can restore them."""
     model = mesa.Model(rng=1)
     model.Balance = 37
-    model.states.track_model("money", "Balance")
+    model.states.track_model("money", fields="Balance")
     axes = []
 
     def post_process(ax):
@@ -1482,7 +1482,7 @@ class _Model(mesa.Model):
         super().__init__(rng=42)
         self.Wolves = 10
         self.Sheep = 100
-        self.states.track_model("population", ["Wolves", "Sheep"])
+        self.states.track_model("population", fields=["Wolves", "Sheep"])
 
 
 @pytest.fixture
@@ -1495,7 +1495,7 @@ def model():
 @pytest.mark.parametrize("state", ["Wolves", {"Wolves": "tab:orange"}, "agents"])
 def test_missing_state_raises(model, backend, state):
     """The error says how to add a state, also if you only give the measures."""
-    model.states.track_agents(model.agents, "agents", "pos")
+    model.states.track_agents(model.agents, "agents", fields="pos")
     plot_component = PLOT_COMPONENTS[backend]
     with pytest.raises(ValueError, match=r"no state .* to plot") as error:
         plot_component.f(model, state)
@@ -2385,7 +2385,7 @@ def _shown_model(measures, rows):
     model = mesa.Model(rng=1)
     for name in measures:
         setattr(model, name, 1)
-    model.states.track_model("data", measures)
+    model.states.track_model("data", fields=measures)
     record_model_states(model)
     for _ in range(rows):
         model.run_for(1)
