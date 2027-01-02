@@ -253,6 +253,22 @@ def test_scenario_replace_keeps_the_seed(method):
         assert (other.scenario_id, other.replication_id) == (7, 1)
 
 
+def test_subclass_can_define_its_own_replace():
+    """A ``__replace__`` in a subclass is kept, also for the classes below it."""
+
+    class Parent(Scenario):
+        density: float = 0.8
+
+        def __replace__(self, **changes):
+            return "own"
+
+    class Child(Parent):
+        vision: int = 7
+
+    assert Parent(rng=42).__replace__() == "own"
+    assert Child(rng=42).__replace__() == "own"
+
+
 @pytest.mark.parametrize("name", ["rng", "replication_id"])
 def test_scenario_replace_keeps_the_rng_and_replication_id(name):
     """These can't be changed, also if the scenario accepts any parameter."""

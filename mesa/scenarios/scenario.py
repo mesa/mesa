@@ -175,9 +175,10 @@ class Scenario:
         super().__init_subclass__()
         cls._declare_inherited_parameters()
         has_docstring = bool(cls.__doc__)
+        replace = cls.__replace__  # dataclass makes another one, which loses the seed
         # Scenario keeps its own __init__, so this only collects the fields
         dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
-        cls.__replace__ = Scenario.replace  # that of a dataclass loses the seed
+        cls.__replace__ = replace
         cls._check_reserved_names()
         cls._warn_for_ignored_attributes()
         cls._set_signature()
