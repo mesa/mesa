@@ -133,6 +133,8 @@ from mesa.experimental.signals import computed_property, emit
 from mesa.signals import Observable
 ```
 
+In `notify`, `observable` is now `observable_name`. This argument and `signal_type` can only be given by position, so your own data can also use these names. In `emit`, `signal_to_emit` is now `signal_type`.
+
 - Ref: [PR #5480](https://github.com/mesa/mesa/pull/5480)
 
 ### `Scenario` moved to `mesa.scenarios`

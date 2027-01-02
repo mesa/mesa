@@ -771,6 +771,21 @@ def test_emitted_signals_declares_signals_sent_with_notify():
     assert handler.call_args.args[0].additional_kwargs == {"amount": 3}
 
 
+def test_notify_data_can_have_any_name():
+    """The data of a signal can use the names of the arguments of notify."""
+
+    class Sender(HasEmitters):
+        emitted_signals: ClassVar[dict] = {"value": {"changed"}}
+
+    sender = Sender()
+    handler = Mock()
+    sender.observe("value", "changed", handler)
+    data = {"observable_name": "a", "signal_type": "b"}
+    sender.notify("value", "changed", **data)
+
+    assert handler.call_args.args[0].additional_kwargs == data
+
+
 def test_emitted_signals_combine_with_emit_and_are_inherited():
     """Declared signals combine with @emit signals and are inherited."""
 
