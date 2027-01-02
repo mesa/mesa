@@ -1668,6 +1668,24 @@ def test_has_emitters_bound_method_is_rebound_to_the_copy(copier):
     assert original_ref().__self__ is listener
 
 
+@copiers
+def test_has_emitters_partial_handler_survives_copy(copier):
+    """A partial handler kept by its owner stays subscribed in the copy."""
+    emitter = CopyEmitter()
+    listener = CopyListener(emitter)
+    listener.received.clear()
+    # Replace the bound-method subscription with a partial kept on the listener.
+    emitter.unobserve("value", ObservableSignals.CHANGED, listener.on_change)
+    listener.handler = partial(listener.on_change)
+    emitter.observe("value", ObservableSignals.CHANGED, listener.handler)
+
+    emitter_copy, listener_copy = copier((emitter, listener))
+
+    emitter_copy.value = 1
+    assert listener_copy.received == [1]
+    assert listener.received == []
+
+
 @pytest.mark.parametrize("factory", [list, dict, set])
 @pytest.mark.parametrize("subscribed", [False, True])
 def test_observable_collections(factory, subscribed):

@@ -39,7 +39,12 @@ from mesa.signals.signals_util import (
     SignalType,
     _has_changed,
 )
-from mesa.utils import WeakRef, _SerializableMethod, create_callable_reference
+from mesa.utils import (
+    WeakRef,
+    _SerializableMethod,
+    create_callable_reference,
+    get_owner,
+)
 
 from .signal_types import ObservableSignals
 
@@ -846,6 +851,15 @@ class HasEmitters:
             for key, refs in instance_state.get("_mesa_subscribers", {}).items()
         }
         instance_state["_unsent"] = {}
+        # Before the handlers: if deepcopy reaches the object of a method through
+        # its partial, it makes a second copy of that partial there, and the
+        # subscribed one is lost.
+        methods = [
+            get_owner(handler)[0]
+            for handlers in instance_state["_mesa_subscribers"].values()
+            for handler in handlers
+        ]
+        instance_state = {"_mesa_subscriber_methods": methods, **instance_state}
         return instance_state if slot_state is None else (instance_state, slot_state)
 
     def __setstate__(self, state) -> None:
@@ -853,6 +867,7 @@ class HasEmitters:
         instance_state, slot_state = (
             state if isinstance(state, tuple) else (state, None)
         )
+        instance_state.pop("_mesa_subscriber_methods", None)
         # The handlers in the state keep the subscribers alive while this runs.
         instance_state["_mesa_subscribers"] = defaultdict(
             dict,
