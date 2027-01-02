@@ -1,15 +1,27 @@
 """Utils shared by the visualization components."""
 
+from __future__ import annotations
+
 import datetime
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import Enum
+from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 import solara
 from matplotlib.colors import to_hex
 
+from mesa.experimental.data_collection import Dataset, ModelState, Recorder
+
+if TYPE_CHECKING:
+    from mesa.model import Model
+
 # Matplotlib draws at 100 dpi by default, so one point is 100 / 72 pixels.
 _POINTS_TO_PIXELS = 100 / 72
+
+# The names of the states that the plots of the app show, see record_plotted_states
+plotted_states: list[str] = []
 
 # Width and height in pixels that Matplotlib's default figure leaves for the plot.
 _MATPLOTLIB_PLOT_SIZE = (610, 448)
@@ -168,41 +180,84 @@ def convert_to_vega_value(value):
     return str(value)
 
 
-def split_measures(measures, secondary_y) -> tuple[list, list]:
-    """Split the measures of a plot between the left and the right y-axis.
+def split_fields(fields, secondary_y) -> tuple[list, list]:
+    """Split the fields of a plot between the left and the right y-axis.
 
     Args:
-        measures: All measures of the plot.
-        secondary_y: The measure(s) that go on the right axis.
+        fields: All fields of the plot.
+        secondary_y: The field(s) that go on the right axis.
 
     Returns:
-        tuple[list, list]: The measures on the left and those on the right axis.
+        tuple[list, list]: The fields on the left and those on the right axis.
     """
     chosen = [secondary_y] if isinstance(secondary_y, str) else list(secondary_y)
     for m in chosen:
-        if m not in measures:
+        if m not in fields:
             raise ValueError(
-                f"secondary_y has {m!r}, which isn't one of the measures of the plot: "
-                f"{', '.join(map(str, measures))}."
+                f"secondary_y has {m!r}, which isn't one of the fields of the plot: "
+                f"{', '.join(map(str, fields))}."
             )
-    left = [m for m in measures if m not in chosen]
+    left = [m for m in fields if m not in chosen]
     if chosen and not left:
-        raise ValueError("secondary_y can't have all measures of the plot.")
-    return left, [m for m in measures if m in chosen]
+        raise ValueError("secondary_y can't have all fields of the plot.")
+    return left, [m for m in fields if m in chosen]
 
 
-def missing_measure_message(measure, columns) -> str:
-    """Describe a measure that the collector never created.
+def record_plotted_states(model: Model) -> None:
+    """Start a recorder for each state of the model that ``make_plot_component`` named.
+
+    The page calls this when it opens, so a plot on a page that isn't open also has the
+    whole run. Other states are left alone, because recording a state can stop the model,
+    for example if an attribute is only set at the end of the run.
+    """
+    for state in model.states:
+        if isinstance(state, ModelState) and state.name in plotted_states:
+            _record_for_plots(model, state)
+
+
+def _record_for_plots(model: Model, state: ModelState) -> Dataset:
+    """Return the recorded history of a state, which all its plots share."""
+    plots = vars(model).setdefault("_plot_data", {})
+    if state.name not in plots:
+        plots[state.name] = Recorder(model).record(state, name="plot")
+    return plots[state.name]
+
+
+def get_plot_data(
+    model: Model, state: str, fields: str | Iterable[str] | None = None
+) -> tuple[pd.DataFrame, str | Iterable[str]]:
+    """Return the recorded history of a state of the model, and what to plot of it.
+
+    The history starts when the page opens, see :func:`record_plotted_states`. Without
+    ``make_plot_component``, it starts when the plot is first drawn.
 
     Args:
-        measure: The measure the plot was asked for.
-        columns: The columns of the collected dataframe.
+        model: The model to plot.
+        state: The name of a state that was made with ``model.states.track_model``.
+        fields: The names of one or more fields of the state. Without it, all of them.
 
-    Returns:
-        str: A message naming the measure and the measures that do exist.
+    Raises:
+        ValueError: If the model doesn't have the state, or the state doesn't have a field.
     """
-    available = ", ".join(sorted(str(column) for column in columns)) or "none"
-    return (
-        f"Measure {measure!r} is not in the collected data. "
-        f"Collected measures: {available}."
-    )
+    found = model.states.get(state) if isinstance(state, str) else None
+    if not isinstance(found, ModelState):
+        raise ValueError(
+            f"The model has no state {state!r} to plot.\n"
+            "A plot shows a state of the model, and doesn't read a DataCollector.\n"
+            "Add one to the model, with the names of its attributes or properties:\n"
+            'self.states.track_model("population", fields=["n_wolves", "n_sheep"])'
+        )
+    if fields is None:
+        fields = found.columns if len(found.columns) > 1 else found.columns[0]
+    names = [fields] if isinstance(fields, str) else list(dict.fromkeys(fields))
+    for name in names:
+        if name not in found.columns:
+            raise ValueError(
+                f"The state {state!r} has no field {name!r}, only "
+                f"{', '.join(found.columns)}."
+            )
+
+    history = _record_for_plots(model, found).to_pandas().set_index("time")
+    # A recorder stores a time when the model leaves it, so add the current moment
+    history.loc[model.time] = found.data
+    return history[names].astype(float), fields

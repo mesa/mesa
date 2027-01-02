@@ -50,18 +50,12 @@ class Schelling(Model):
         self.happy = 0
 
         # Set up data collection
+        self.states.track_model("segregation", fields=["pct_similar", "pct_happy"])
         self.datacollector = DataCollector(
             model_reporters={
                 "happy": "happy",
-                "pct_happy": lambda m: (
-                    (m.happy / len(m.agents)) * 100 if len(m.agents) > 0 else 0
-                ),
-                # Share of all neighbors that are similar, a measure of segregation
-                "pct_similar": lambda m: (
-                    100
-                    * m.agents.agg("num_similar", sum)
-                    / max(m.agents.agg("num_neighbors", sum), 1)
-                ),
+                "pct_happy": "pct_happy",
+                "pct_similar": "pct_similar",
                 "population": lambda m: len(m.agents),
                 "minority_pct": lambda m: (
                     sum(1 for agent in m.agents if agent.type == 1)
@@ -100,3 +94,14 @@ class Schelling(Model):
         self.datacollector.collect(self)  # Collect data
         if self.happy == len(self.agents):  # everyone is happy, the model is done
             self.stop()
+
+    @property
+    def pct_happy(self):
+        """Percentage of the agents that are happy."""
+        return self.happy / len(self.agents) * 100 if len(self.agents) > 0 else 0
+
+    @property
+    def pct_similar(self):
+        """Percentage of all neighbors that are similar, a measure of segregation."""
+        similar = self.agents.agg("num_similar", sum)
+        return 100 * similar / max(self.agents.agg("num_neighbors", sum), 1)

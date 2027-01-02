@@ -15,7 +15,7 @@ custom visualization components.
 Usage:
     1. Define an agent_portrayal function to specify how agents should be displayed
     2. Set up model_params to define adjustable parameters
-    3. Create a SolaraViz instance with your model, parameters, and desired measures
+    3. Create a SolaraViz instance with your model, parameters, and components
     4. Display the visualization in a Jupyter notebook or run as a Solara app
 
 See the Visualization Tutorial and example models for more details.
@@ -54,6 +54,7 @@ from mesa.visualization.utils import (
     check_altair_row_limit,
     force_update,
     get_marker_zoom,
+    record_plotted_states,
     update_counter,
 )
 
@@ -480,6 +481,9 @@ def ComponentsView(
     pages = collections.defaultdict(list)
     for component, page_index in components:
         pages[page_index].append(wrappers.current[id(component)])
+
+    # A plot on a page that isn't open also needs its data from the start of the run
+    record_plotted_states(model)
 
     # Fill in missing page indices for sequential tab order
     all_indices = sorted(pages.keys())

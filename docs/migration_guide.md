@@ -237,6 +237,59 @@ from mesa.visualization import make_plot_component
 
 - Ref: [PR #2446](https://github.com/mesa/mesa/pull/2446) (deprecation)
 
+### Plots show a state of the model
+
+`make_plot_component` no longer reads the `DataCollector`. Add what you want to plot to `model.states`, and use the name of that state for the plot. If a reporter is a function, make it a property of the model:
+
+```python
+# Old
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.datacollector = DataCollector({"Wolves": lambda m: len(m.agents_by_type[Wolf])})
+        self.datacollector.collect(self)
+
+    def step(self):
+        ...
+        self.datacollector.collect(self)
+
+make_plot_component("Wolves")
+
+# New
+class MyModel(Model):
+    def __init__(self):
+        super().__init__()
+        self.states.track_model("population", fields=["n_wolves", "n_sheep"])
+
+    @property
+    def n_wolves(self):
+        return len(self.agents_by_type[Wolf])
+
+make_plot_component("population")
+```
+
+A plot shows all fields of the state, or only the ones that you give:
+
+```python
+make_plot_component("population", {"n_wolves": "tab:orange"})
+```
+
+A name such as `"Water depth (cm)"` can't be an attribute. Set it as the label of the plot instead:
+
+```python
+make_plot_component(
+    "water", "depth", post_process=lambda ax: ax.set_ylabel("Water depth (cm)")
+)
+```
+
+The first value of a field sets its type. If a value starts at `0` and can be `0.5` later, start it at `0.0`, or give its type with `schema={"depth": float}` in `track_model`.
+
+The x-axis is now the time of the model, and was the number of the row in the `DataCollector`. A plot has one point for each time unit, with the values from after all events at that time, also after events that run after `step()`. It always ends at the current time.
+
+A plot starts when the page opens. If the model already ran before that, the plot doesn't show those steps.
+
+- Ref: [Discussion #4484](https://github.com/mesa/mesa/discussions/4484)
+
 ### `JupyterViz` alias removed
 
 `JupyterViz` was renamed to `SolaraViz` in Mesa 3.0. The old name has now been removed.
