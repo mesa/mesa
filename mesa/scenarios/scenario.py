@@ -154,6 +154,7 @@ class Scenario:
         All parameters are accessible via attribute access (scenario.param).
         Scenario instances are frozen after initialisation; parameters cannot be modified.
         To create replications with derived seeds, use spawn_replications().
+        To change a parameter and keep the seed, use replace().
     """
 
     _ids: ClassVar[defaultdict] = defaultdict(partial(count, 0))
@@ -176,6 +177,7 @@ class Scenario:
         has_docstring = bool(cls.__doc__)
         # Scenario keeps its own __init__, so this only collects the fields
         dataclasses.dataclass(cls, init=False, repr=False, eq=False, kw_only=True)
+        cls.__replace__ = Scenario.replace  # that of a dataclass loses the seed
         cls._check_reserved_names()
         cls._warn_for_ignored_attributes()
         cls._set_signature()
@@ -652,6 +654,42 @@ class Scenario:
             )
         )
         return scenario
+
+    def replace(self, *, scenario_id: int | None = None, **changes: Any) -> Scenario:
+        """Return a new scenario with the same seed and some other parameters.
+
+        For example, to compare two values with the same random numbers::
+
+            scenario = MyScenario(rng=42, density=0.8)
+            dense = scenario.replace(density=0.9)
+
+        The new scenario keeps the ``replication_id``, and its replications get the
+        same seeds as those of this scenario. ``copy.replace`` does the same, but
+        ``dataclasses.replace`` gives a new random seed.
+
+        Args:
+            scenario_id: the id of the new scenario. By default the next automatic one.
+                These count from 0, as in ``from_dataframe``, so give an id to run
+                the new scenario together with scenarios from a dataframe.
+            changes: new values for parameters, by name.
+
+        Raises:
+            TypeError: if the scenario doesn't have one of the parameters.
+        """
+        self._fill_parameters(changes)  # raises for a name that it doesn't accept
+        bit_generator = self.rng.bit_generator
+        seed = self.seed_sequence.state
+        seed["n_children_spawned"] -= self._replications_spawned
+        rng = type(bit_generator)(np.random.SeedSequence(**seed))
+        rng.state = bit_generator.state
+        return self._create_from(
+            self._get_parameters() | changes,
+            rng=rng,
+            scenario_id=scenario_id,
+            replication_id=self.replication_id,
+        )
+
+    __replace__ = replace
 
     def spawn_replications(self, n: int) -> list[Scenario]:
         """Spawn n replications of this scenario with deterministically derived seeds.
