@@ -242,10 +242,8 @@ class _BatchContext:
             # value, so it is aggregated the same way. It stays a string if it was
             # also declared as one.
             if not isinstance(signal_type, SignalType):
-                for member in type(self.instance).observables[name]:
-                    if member == signal_type:
-                        signal_type = member
-                        break
+                declared = type(self.instance).observables[name]
+                signal_type = next(st for st in declared if st == signal_type)
 
             if aggregated := aggregate(signal_type, signals, value=value):
                 unsent[name] = aggregated

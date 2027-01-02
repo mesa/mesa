@@ -815,10 +815,10 @@ def test_undeclared_signal_cannot_be_observed():
 
 
 @pytest.mark.parametrize(
-    ("name", "signal_type"), [("valeu", "changed"), ("value", "chnaged")]
+    ("name", "signal_type"), [("other", "changed"), ("value", "other")]
 )
 def test_undeclared_signal_cannot_be_sent_or_unobserved(name, signal_type):
-    """A typo in the name or signal type raises an error, also during a batch."""
+    """An unknown name or signal type raises an error, also during a batch."""
 
     class Sender(HasEmitters):
         emitted_signals: ClassVar[dict] = {"value": {"changed"}}
@@ -849,6 +849,10 @@ def test_observable_needs_has_emitters():
     cow = Cow()
     cow.energy = 1
     assert cow.energy == 1
+
+    # Without super().__init__(), the error isn't about the class
+    with pytest.raises(AttributeError, match="_mesa_subscribers"):
+        Cow.__new__(Cow).energy = 1
 
 
 @pytest.mark.parametrize(
