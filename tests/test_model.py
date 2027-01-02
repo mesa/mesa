@@ -204,7 +204,9 @@ def test_agent_types():
     model = Model()
     test_agent = TestAgent(model)
     assert test_agent in model.agents
-    assert type(test_agent) in model.agent_types
+    with pytest.warns(FutureWarning, match="agents_by_type") as record:
+        assert model.agent_types == [TestAgent]
+    assert record[0].filename == __file__
 
 
 def test_agents_by_type():
@@ -305,7 +307,7 @@ def test_agents_by_type_keeps_empty_bucket():
     """Removing all agents of a type keeps its empty bucket in agents_by_type.
 
     The per-type AgentSet is retained (as an empty set) after the last agent of
-    that type is removed, and the type stays listed in agent_types. Models such
+    that type is removed, and the type stays a key of agents_by_type. Models such
     as WolfSheep rely on this: they index agents_by_type[SomeType] every step and
     expect an empty set rather than a KeyError once that type goes extinct.
     """
@@ -325,6 +327,6 @@ def test_agents_by_type_keeps_empty_bucket():
     for agent in list(model.agents_by_type[Prey]):
         agent.remove()
 
-    assert Prey in model.agent_types
+    assert Prey in model.agents_by_type
     assert len(model.agents_by_type[Prey]) == 0
     assert len(model.agents_by_type[Predator]) == 3

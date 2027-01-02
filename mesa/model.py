@@ -299,7 +299,18 @@ class Model[A: Agent, S: Scenario](HasObservables):
 
     @property
     def agent_types(self) -> list[type]:
-        """Return a list of all unique agent types registered with the model."""
+        """Return a list of all unique agent types registered with the model.
+
+        .. deprecated:: 3.6.0
+            Use ``list(model.agents_by_type)`` instead.
+        """
+        warnings.warn(
+            "model.agent_types is deprecated and is removed in Mesa 4.0. "
+            "Use list(model.agents_by_type) instead. "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#model-agent-types-removed",
+            FutureWarning,
+            stacklevel=2,
+        )
         return list(self._agents_by_type.keys())
 
     @property

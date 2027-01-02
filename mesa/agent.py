@@ -7,6 +7,7 @@ Core Objects: Agent.
 from __future__ import annotations
 
 import itertools
+import warnings
 from random import Random
 from typing import TYPE_CHECKING, ClassVar
 
@@ -92,8 +93,20 @@ class Agent[M: Model]:
     def step(self) -> None:
         """A single step of the agent."""
 
-    def advance(self) -> None:  # noqa: D102
-        pass
+    def advance(self) -> None:
+        """Do nothing.
+
+        .. deprecated:: 3.6.0
+            Removed in Mesa 4.0. An ``advance()`` method of your own still works.
+        """
+        warnings.warn(
+            "Agent.advance() does nothing and is removed in Mesa 4.0. If you call "
+            f'do("advance") on {type(self).__name__} agents, give that class its own '
+            "advance() method. Remove any call to super().advance(). "
+            "See: https://mesa.readthedocs.io/latest/migration_guide.html#agent-advance-removed",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     @classmethod
     def create_agents[T: Agent](
