@@ -103,6 +103,10 @@ class BaseState(abc.ABC):
             out get their type from the first snapshot in which they have a
             value.
 
+    Use a StrEnum or an IntEnum for a field that you want to compare with its
+    members, as in ``data["state"] == State.INFECTED``. A plain Enum is stored by
+    its name, so you compare it with text.
+
     The first snapshot fixes the type of every field the schema leaves out,
     also when it is taken only to look at the data. A later value that doesn't
     fit that type raises a ``TypeError``. An int fits a float column but not

@@ -1,8 +1,8 @@
 """Property layers for all discrete spaces.
 
-A property layer is a NumPy array that holds one value for every cell of a space.
-The layer index of a cell says where its values are in the array, so ``cell.sugar``
-reads and writes ``space.sugar[cell.layer_index]``.
+A property layer is a NumPy array that holds a number or a boolean for every cell of a
+space. The layer index of a cell says where its values are in the array, so
+``cell.sugar`` reads and writes ``space.sugar[cell.layer_index]``.
 
 This module is for internal use. Users create layers with the methods of a space.
 """
@@ -16,8 +16,6 @@ from weakref import WeakSet
 import numpy as np
 
 from mesa.exceptions import SpaceException
-
-_NO_DEFAULT = object()
 
 
 def _new_cell(base):
@@ -37,7 +35,7 @@ def _check_default_value(name: str, default_value: Any, dtype: np.dtype) -> None
     except (TypeError, ValueError, OverflowError) as e:
         raise ValueError(message) from e
     # A float is rounded to the precision of the layer, which is fine
-    if dtype.kind in "biuSU" and stored != default_value:
+    if dtype.kind in "biu" and stored != default_value:
         raise ValueError(message)
 
 
@@ -130,6 +128,10 @@ class PropertyLayersMixin:
     ) -> np.ndarray:
         """Create a property layer array and attach it to cells.
 
+        A layer holds numbers or booleans. For categories, use an ``IntEnum`` and
+        ``dtype=int``. Other values, such as text or an agent, can be an attribute of
+        a cell class of your own.
+
         The value of a cell is at ``array[cell.layer_index]``. A cell that is added
         to a ``Network`` later gets the default value as well.
 
@@ -153,6 +155,7 @@ class PropertyLayersMixin:
         ``__dict__`` will shadow it until the layer is removed.
 
         Raises:
+            TypeError: If the layer would hold anything but numbers or booleans.
             ValueError: If the name is already in use.
         """
         array = np.full(self._layer_shape, default_value, dtype=dtype)
@@ -167,7 +170,7 @@ class PropertyLayersMixin:
         array: np.ndarray,
         *,
         read_only: bool = False,
-        default_value: Any = _NO_DEFAULT,
+        default_value: float | None = None,
     ) -> None:
         """Add a property layer with the values of an existing array.
 
@@ -207,7 +210,7 @@ class PropertyLayersMixin:
                 Without it, adding a cell raises an error. Other spaces don't use it.
 
         Raises:
-            TypeError: If the array isn't a NumPy array.
+            TypeError: If the array isn't a NumPy array of numbers or booleans.
             ValueError: If the name is already in use, if the array has another shape,
                 or if the default value doesn't fit in the array.
         """
@@ -221,10 +224,10 @@ class PropertyLayersMixin:
                 f"Array shape {array.shape} does not match {shape}, the shape of the "
                 f"property layers of this {type(self).__name__}."
             )
-        if default_value is not _NO_DEFAULT:
+        if default_value is not None:
             _check_default_value(name, default_value, array.dtype)
         self._attach_property_layer(name, array.copy(), read_only=read_only)
-        if default_value is not _NO_DEFAULT:
+        if default_value is not None:
             self._layer_defaults[name] = default_value
 
     def remove_property_layer(self, name: str) -> None:
@@ -266,6 +269,11 @@ class PropertyLayersMixin:
     ) -> None:
         if name in self.property_layers:
             raise ValueError(f"property_layer '{name}' already exists.")
+        if array.dtype.kind not in "biuf":
+            raise TypeError(
+                f"property_layer '{name}' can't have the type {array.dtype}: a layer "
+                "holds numbers or booleans. For categories, use an IntEnum."
+            )
 
         if name in self.__dict__ or any(name in c.__dict__ for c in type(self).__mro__):
             raise ValueError(
