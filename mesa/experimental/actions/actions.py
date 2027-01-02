@@ -49,12 +49,13 @@ worth:
 
       sheep.start_action(Forage(sheep))
 
-While an action is ACTIVE, ``progress``, ``elapsed_time`` and
-``remaining_time`` are computed from the model time, so other code can read
-how far along it is at any moment.
+``progress`` is a ContinuousValue that rises while the action is ACTIVE. Read
+``action.progress.value`` to see how far along it is, and use ``progress``
+itself as the field to record it. ``elapsed_time`` and ``remaining_time`` are
+computed from the model time.
 
 To apply a partial effect only when the action is canceled, read
-``self.progress`` in ``on_cancel()``.
+``self.progress.value`` in ``on_cancel()``.
 """
 
 from __future__ import annotations
@@ -67,6 +68,7 @@ from enum import IntEnum, auto
 from typing import TYPE_CHECKING
 from weakref import WeakValueDictionary
 
+from mesa.experimental.continuous_values import ContinuousValue
 from mesa.time import Priority
 
 if TYPE_CHECKING:
@@ -131,8 +133,8 @@ class Action:
         completion_requirements: Predicates that must hold for the effect to
             apply. Empty by default.
         state: Current lifecycle state (read-only).
-        progress: Time fraction completed, 0.0 to 1.0. Computed live
-            while the action is active.
+        progress: Time fraction completed, 0.0 to 1.0, as a ContinuousValue
+            that rises while the action is active. Only the action sets it.
 
     Notes:
         Actions hold a reference to their agent, mirroring how agents
@@ -207,10 +209,12 @@ class Action:
 
         # Lifecycle state
         self._state: ActionState = ActionState.PENDING
-        self._progress: float = 0.0
+        self._progress = ContinuousValue(agent, 0.0)
         # Progress already passed to on_progress(); see _report_progress().
         self._reported: float = 0.0
-        self._start_time: float = -1.0
+        # Time left when it isn't active. Not taken from the progress, as rounding
+        # would then move the end of an action that was interrupted
+        self._remaining: float = 0.0
         # When the current attempt reaches full duration; see _is_due().
         self._deadline: float = math.inf
         self._event: Event | None = None
@@ -239,18 +243,15 @@ class Action:
         return self._state
 
     @property
-    def progress(self) -> float:
-        """Time fraction completed, 0.0 to 1.0.
+    def progress(self) -> ContinuousValue:
+        """Time fraction completed, 0.0 to 1.0, as a ContinuousValue.
 
-        Computed live while the action is active, and exactly 1.0 from its
-        deadline on. For interrupted or ended actions, returns the progress
-        at the moment they stopped.
+        It rises while the action is active, and keeps its value when the
+        action stops. Only the action itself should set it.
+
+        Just before the action completes, rounding can leave it slightly
+        below or above 1.0. Use ``state`` to check if an action is done.
         """
-        if self._state is ActionState.ACTIVE:
-            if self._is_due():
-                return 1.0
-            elapsed_this_attempt = self.model.time - self._start_time
-            return min(1.0, self._progress + elapsed_this_attempt / self.duration)
         return self._progress
 
     @property
@@ -260,12 +261,14 @@ class Action:
         Computed live while active. For interrupted actions, returns
         the time that would remain if resumed.
         """
-        return self.duration * (1.0 - self.progress)
+        if self._state is ActionState.ACTIVE:
+            return max(0.0, self._deadline - self.model.time)
+        return self._remaining
 
     @property
     def elapsed_time(self) -> float:
         """Total time spent on this action so far (across all attempts)."""
-        return self.duration * self.progress
+        return self.duration - self.remaining_time
 
     @property
     def is_resumable(self) -> bool:
@@ -347,7 +350,7 @@ class Action:
         to record the failure.
 
         Notes:
-            Check self.progress to tell the two failures apart: it is 1.0
+            Check self.progress.value to tell the two failures apart: it is 1.0
             when the action ran its full duration and only then found the
             requirement broken, and below 1.0 when the action never got to
             run this attempt.
@@ -358,7 +361,7 @@ class Action:
 
         Fires once, whether the action was ACTIVE, INTERRUPTED or still
         PENDING. Override to release what the action held across
-        interruptions. Read self.progress for how much work was done.
+        interruptions. Read self.progress.value for how much work was done.
         """
 
     # --- Lifecycle ---
@@ -481,12 +484,11 @@ class Action:
         if not resuming:
             duration = self._resolve_duration()
             self._resolve_priority()
-            self.duration = duration
+            self.duration = self._remaining = duration
             self.agent._track(self)
 
         now = self.model.time
-        self._start_time = now
-        self._deadline = now + self.duration * (1.0 - self._progress)
+        self._deadline = now + self._remaining
         self._state = ActionState.ACTIVE
         self._attempts += 1
         self.agent._current_action = self
@@ -495,6 +497,7 @@ class Action:
         # interrupts, cancels or resumes this action then goes through the
         # normal methods, which cancel or replace this event.
         if self._deadline > now:
+            self._progress.rate = 1 / self.duration
             self._event = self.model.schedule_event(
                 self._do_complete, at=self._deadline
             )
@@ -532,13 +535,9 @@ class Action:
             self.on_cancel()
 
     def _freeze_progress(self) -> None:
-        """Snapshot live progress into _progress for storage.
-
-        Restarts the attempt clock, so hooks that run before the state
-        leaves ACTIVE read the same progress instead of counting it twice.
-        """
-        self._progress = self.progress
-        self._start_time = self.model.time
+        """Stop the progress, and keep the time that is left for a resume."""
+        self._remaining = self.remaining_time
+        self._progress.rate = 0
 
     def _end_attempt(self, state: ActionState, outcome: Callable[[], None]) -> None:
         """End the ACTIVE attempt: report, release, on_stop(), outcome hook.
@@ -551,8 +550,8 @@ class Action:
 
     def _report_progress(self) -> None:
         """Fire on_progress() with the work done since the last report."""
-        delta = self._progress - self._reported
-        self._reported = self._progress
+        delta = self._progress.value - self._reported
+        self._reported = self._progress.value
         if delta > 0:
             self.agent._guarded("on_progress()", self.on_progress, delta)
 
@@ -651,7 +650,8 @@ class Action:
         """
         # Progress reaches 1.0 even if a requirement broke: the full duration
         # elapsed, only the effect is withheld.
-        self._progress = 1.0
+        self._remaining = 0.0
+        self._progress._change(1.0, 0.0)
         self._report_progress()
         if self._requirements_met(
             self.completion_requirements, "a completion requirement"
@@ -668,7 +668,7 @@ class Action:
         """Return string representation."""
         return (
             f"{self.name}(state={self._state.name}, "
-            f"progress={self.progress:.0%}, "
+            f"progress={self.progress.value:.0%}, "
             f"duration={self.duration})"
         )
 
