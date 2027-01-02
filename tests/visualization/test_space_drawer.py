@@ -672,6 +672,23 @@ class TestVoronoiSpaceDrawer:
         assert drawer.space == voronoi_space
         assert hasattr(drawer, "s_default")
 
+    @pytest.mark.parametrize(
+        ("centroids", "size"),
+        [
+            ([(0, 0), (1, 0), (2, 0)], (2.2, 0.2)),
+            ([(1, 4e-8), (-1, -4e-8)], (2.2, 0.2)),  # flat, up to rounding errors
+            ([(0, 0), (0, 1), (0, 2)], (0.2, 2.2)),
+            ([(0, 0)], (0.1, 0.1)),
+            ([(0, 0), (1, 20)], (1.1, 22)),
+        ],
+    )
+    def test_limits(self, centroids, size):
+        """A flat axis gets the margin of the other one, instead of no size at all."""
+        space = VoronoiGrid(centroids, random=random.Random(42))
+        drawer = VoronoiSpaceDrawer(space)
+        assert drawer.viz_xmax - drawer.viz_xmin == pytest.approx(size[0])
+        assert drawer.viz_ymax - drawer.viz_ymin == pytest.approx(size[1])
+
     @pytest.mark.parametrize("scale", [1e-7, 1, 1e7])
     def test_shared_borders_are_drawn_once(self, scale):
         """Cells calculate a shared border separately, with other rounding errors."""
