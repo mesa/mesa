@@ -148,7 +148,9 @@ class RunConfiguration:
                 States that you leave out aren't recorded. Without ``record``, you
                 get ``"all"`` for tables with a ``clear_schedule``, and ``"end"`` for
                 the other states that the model has after its ``__init__``.
-                Recording starts then, so a warm-up in ``__init__`` isn't recorded.
+                Recording starts then. Rows that are still in a table are recorded as
+                well, so call ``clear()`` after a warm-up in ``__init__`` if you don't
+                want them.
             model_args: any additional model arguments
             model_kwargs: any additional model keyword arguments
         """
