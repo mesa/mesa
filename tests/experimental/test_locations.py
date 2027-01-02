@@ -566,6 +566,10 @@ def test_follower_that_can_leave_needs_overlap(model):
     with pytest.raises(ValueError, match="don't overlap"):
         Visitor(model).position = [10.0, 10.0]
 
+    model.districts = VoronoiGrid([[200, 0], [210, 10]], random=model.random)
+    with pytest.raises(ValueError, match="don't overlap"):
+        Visitor(model).position = [10.0, 10.0]
+
 
 @pytest.mark.parametrize(
     ("grid_class", "area"),
@@ -889,6 +893,14 @@ def test_own_space_can_follow_a_point(model):
 
     model.ground.torus = True
     with pytest.raises(ValueError, match="torus Halves"):
+        Bird(model).position = [60.0, 10.0]
+
+    # With bounds, we can check it
+    model.air = ContinuousSpace([[0, 100], [0, 100]], torus=True, random=model.random)
+    model.ground.bounds = [[0, 100], [0, 100]]
+    Bird(model).position = [60.0, 10.0]
+    model.ground.bounds = [[0, 90], [0, 100]]
+    with pytest.raises(ValueError, match="doesn't match"):
         Bird(model).position = [60.0, 10.0]
 
 
